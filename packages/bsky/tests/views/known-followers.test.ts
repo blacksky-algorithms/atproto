@@ -222,6 +222,55 @@ describe('known followers (social proof)', () => {
     expect(sub_3_kf?.followers).toHaveLength(2)
   })
 
+  it('sampleFollowsFollowing: samples every subject, newest viewer follow first', async () => {
+    const viewerFollows = await network.bsky.db.db
+      .selectFrom('follow')
+      .where('creator', '=', dids.mix_view)
+      .orderBy('sortAt', 'desc')
+      .orderBy('cid', 'desc')
+      .select('subjectDid')
+      .execute()
+    const newestFirst = viewerFollows.map((row) => row.subjectDid)
+    expect(newestFirst).toHaveLength(3)
+
+    const { results } =
+      await network.bsky.ctx.hydrator.dataplane.sampleFollowsFollowing({
+        actorDid: dids.mix_view,
+        targetDids: [
+          dids.mix_sub_1,
+          dids.base_sub,
+          dids.mix_sub_2,
+          dids.mix_sub_1,
+        ],
+        limit: 2,
+      })
+
+    expect(
+      results.map(({ targetDid, dids, totalKnown }) => ({
+        targetDid,
+        dids,
+        totalKnown,
+      })),
+    ).toEqual([
+      {
+        targetDid: dids.mix_sub_1,
+        dids: newestFirst.slice(0, 2),
+        totalKnown: 3,
+      },
+      { targetDid: dids.base_sub, dids: [], totalKnown: 0 },
+      {
+        targetDid: dids.mix_sub_2,
+        dids: newestFirst.slice(0, 2),
+        totalKnown: 3,
+      },
+      {
+        targetDid: dids.mix_sub_1,
+        dids: newestFirst.slice(0, 2),
+        totalKnown: 3,
+      },
+    ])
+  })
+
   it('getKnownFollowers: filters viewer-blocked followers', async () => {
     const headers = await network.serviceHeaders(
       dids.mix_view,
