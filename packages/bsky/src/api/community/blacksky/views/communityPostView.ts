@@ -238,6 +238,10 @@ export function isMutedForViewer(
   return !!(viewer?.muted || viewer?.mutedByList)
 }
 
+// Stored comma-joined, or as a Postgres array literal on older rows.
+const listField = (value?: string) =>
+  value ? value.replace(/[{}]/g, '').split(',').filter(Boolean) : undefined
+
 type CommunityPostRow = {
   uri: string
   cid: string
@@ -248,6 +252,7 @@ type CommunityPostRow = {
   facets?: string
   embed?: string
   langs?: string
+  tags?: string
   labels?: string
   replyRoot?: string
   replyRootCid?: string
@@ -335,9 +340,8 @@ export async function buildCommunityPostView(
   const embed = post.embed
     ? normalizeCidJsonRefs(JSON.parse(post.embed))
     : undefined
-  const langs = post.langs
-    ? post.langs.replace(/[{}]/g, '').split(',').filter(Boolean)
-    : undefined
+  const langs = listField(post.langs)
+  const tags = listField(post.tags)
   const selfLabels = post.labels
     ? normalizeCidJsonRefs(JSON.parse(post.labels))
     : undefined
@@ -348,6 +352,7 @@ export async function buildCommunityPostView(
   }
   if (facets) record.facets = facets
   if (langs) record.langs = langs
+  if (tags) record.tags = tags
   if (embed) record.embed = embed
   if (selfLabels) record.labels = selfLabels
   if (post.replyRoot) {

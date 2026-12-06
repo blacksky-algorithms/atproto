@@ -445,6 +445,80 @@ describe('Blacksky Only migration foundation', () => {
     )
   })
 
+  describe('legacy import source (I-8)', () => {
+    it('returns every field the backfill copies from a legacy post', async () => {
+      const root = await insertLegacy(alice, 'importroot')
+      const createdAt = new Date().toISOString()
+      const facets = [
+        {
+          index: { byteStart: 0, byteEnd: 5 },
+          features: [{ $type: 'app.bsky.richtext.facet#tag', tag: 'hello' }],
+        },
+      ]
+      const embed = {
+        $type: 'app.bsky.embed.external',
+        external: { uri: 'https://example.com', title: 't', description: 'd' },
+      }
+      const labels = {
+        $type: 'com.atproto.label.defs#selfLabels',
+        values: [{ val: 'nudity' }],
+      }
+      const rkey = '3kimport'
+      await routes.submitCommunityPost({
+        uri: legacyUri(alice, rkey),
+        rkey,
+        creator: alice,
+        text: '#hello world',
+        facets: JSON.stringify(facets),
+        replyRoot: root,
+        replyRootCid: 'bafylegacy',
+        replyParent: root,
+        replyParentCid: 'bafylegacy',
+        embed: JSON.stringify(embed),
+        langs: 'en,fr',
+        labels: JSON.stringify(labels),
+        tags: 'blacksky,import',
+        createdAt,
+        expectedCid: '',
+        threadgateAllow: '',
+        embeddingRules: '',
+      })
+
+      const { posts } = await routes.getCommunityFeedByActor({
+        actorDid: alice,
+        limit: 10,
+        cursor: '',
+      })
+      const row = posts.find((p: any) => p.uri === legacyUri(alice, rkey))
+      const ctx = network.bsky.ctx
+      const hydrateCtx = await ctx.hydrator.createContext({
+        labelers: { dids: [], redact: new Set() },
+        viewer: alice as any,
+      })
+      const view = await buildCommunityPostView(
+        ctx as any,
+        hydrateCtx,
+        row,
+        0,
+        alice,
+      )
+      expect(view?.record).toEqual({
+        $type: 'app.bsky.feed.post',
+        text: '#hello world',
+        createdAt,
+        facets,
+        langs: ['en', 'fr'],
+        tags: ['blacksky', 'import'],
+        embed,
+        labels,
+        reply: {
+          root: { uri: root, cid: 'bafylegacy' },
+          parent: { uri: root, cid: 'bafylegacy' },
+        },
+      })
+    })
+  })
+
   describe('mixed threads (I-11)', () => {
     const thread = async (
       anchor: string,
