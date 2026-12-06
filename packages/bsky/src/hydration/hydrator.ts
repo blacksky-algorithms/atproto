@@ -6,6 +6,7 @@ import {
   type AtUriString,
   type DidString,
   type UriString,
+  isSpaceAtUriString,
   parseAtUriString,
 } from '@atproto/syntax'
 import { NOTIFICATION_REASON } from '../api/app/bsky/notification/constants.js'
@@ -1868,11 +1869,12 @@ export class Hydrator {
     ctx: HydrateCtx,
   ): Promise<HydrationState> {
     const uris = notifs.map((notif) => notif.uri as AtUriString)
-    const collections = urisByCollection(uris)
+    const publicUris = uris.filter((uri) => !isSpaceAtUriString(uri))
+    const collections = urisByCollection(publicUris)
     // subject posts are needed to resolve thread roots for thread-mute filtering
     const subjectUris = notifs
       .map((notif) => notif.reasonSubject as AtUriString)
-      .filter((uri) => !!uri)
+      .filter((uri) => !!uri && !isSpaceAtUriString(uri))
     const subjectPostUris =
       urisByCollection(subjectUris).get(app.bsky.feed.post.$type) ?? []
     const postUris = [
@@ -1886,8 +1888,8 @@ export class Hydrator {
     const followUris = collections.get(app.bsky.graph.follow.$type) ?? []
     const verificationUris =
       collections.get(app.bsky.graph.verification.$type) ?? []
-    // Space records are not at-uris, so they never land in `collections`;
-    // they are picked out by shape and hydrated through the same gated path.
+    // Space records stay out of the public lookups above and hydrate only
+    // through the gated community path.
     const communityPostUris = [
       ...(collections.get('community.blacksky.feed.post') ?? []),
       ...uris.filter((uri) => isSpaceRecordUri(uri)),
@@ -1907,7 +1909,7 @@ export class Hydrator {
       this.feed.getReposts(repostUris), // reason: repost
       this.graph.getFollows(followUris), // reason: follow
       this.graph.getVerifications(verificationUris), // reason: verified
-      this.label.getLabelsForSubjects(uris, ctx.labelers),
+      this.label.getLabelsForSubjects(publicUris, ctx.labelers),
       this.hydrateProfiles(uris.map(uriToAuthorDid), ctx),
       this.fetchCommunityPostsForNotifs(communityPostUris),
     ])

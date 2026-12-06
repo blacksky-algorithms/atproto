@@ -148,6 +148,12 @@ const validMuteOp = (op: MuteOpInfo): MuteOpInfoValid => {
           Code.InvalidArgument,
         )
       }
+      if (uri.isSpace && uri.collection !== 'app.bsky.feed.post') {
+        throw new ConnectError(
+          'space subject aturis must reference a post record',
+          Code.InvalidArgument,
+        )
+      }
     } else {
       throw new ConnectError(
         'subject must be a did or aturi on add or remove op',

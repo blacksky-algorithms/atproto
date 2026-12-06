@@ -429,12 +429,11 @@ export const skeletonFromFeedGen = async (
 ): Promise<AlgoResponse> => {
   const { feed, headers, passthroughHeaders } = params
 
-  // A space-backed feed cannot be served here at all. Every post URI in this
-  // response is declared `format: at-uri`, and a permissioned-space record URI
-  // is not one, so serving it would mean deliberately emitting a value that
-  // violates this endpoint's own lexicon. Refuse before the feed generator is
-  // even called, with a name a client can branch on to switch to the private
-  // read — distinct from any authorization failure, because this is not one.
+  // A space-backed feed cannot be served here at all: this public endpoint
+  // must never carry permissioned-space records. Refuse before the feed
+  // generator is even called, with a name a client can branch on to switch to
+  // the private read — distinct from any authorization failure, because this
+  // is not one.
   const communityConfig = await getCommunityFeedConfig(ctx as AppContext, feed)
   if (isSpaceBackedFeed(communityConfig)) {
     throw new InvalidRequestError(

@@ -80,6 +80,17 @@ describe('label hydration', () => {
     expect(data.labels).toEqual([])
   })
 
+  it('returns no public label for a permissioned-space ref', async () => {
+    const space = 'at:space/did:plc:tenant/community.blacksky.feed/private'
+    await createLabel({ src: alice, uri: space, cid: '', val: 'spam' })
+
+    const { data } = await pdsAgent.api.com.atproto.label.queryLabels(
+      { uriPatterns: [space], sources: [alice] },
+      { headers: sc.getHeaders(bob) },
+    )
+    expect(data.labels).toEqual([])
+  })
+
   const createLabel = async (opts: {
     src?: string
     uri: string

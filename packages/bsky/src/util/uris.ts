@@ -3,7 +3,12 @@ import {
   type NsidString,
   isDidString,
 } from '@atproto/lex-schema'
-import { AtUri, type DidString, parseAtUriString } from '@atproto/syntax'
+import {
+  AtUri,
+  type DidString,
+  isPublicAtUriString,
+  parseAtUriString,
+} from '@atproto/syntax'
 import { spaceRecordAuthor } from '../api/community/blacksky/space-uri.js'
 import { app } from '../lexicons/index.js'
 import { type StrongRef, validateStrongRef } from '../views/types.js'
@@ -68,5 +73,7 @@ export function uriToAuthorDid(uri: string): DidString {
 // @TODO temp fix for proliferation of invalid pinned post values
 export function safePinnedPost(value: unknown): StrongRef | undefined {
   const validated = validateStrongRef(value)
-  return validated.success ? validated.value : undefined
+  return validated.success && isPublicAtUriString(validated.value.uri)
+    ? validated.value
+    : undefined
 }

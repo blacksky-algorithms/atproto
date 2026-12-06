@@ -1,8 +1,8 @@
 import { isUriString } from '@atproto/lex-schema'
+import { isSpaceAtUriString } from '@atproto/syntax'
 import { InvalidRequestError, type Server } from '@atproto/xrpc-server'
 import type { AppContext } from '../../../../context.js'
 import { com } from '../../../../lexicons/index.js'
-import { isSpaceRecordUri } from '../../../community/blacksky/space-uri.js'
 
 export default function (server: Server, ctx: AppContext) {
   server.add(com.atproto.label.queryLabels, async ({ params }) => {
@@ -21,7 +21,7 @@ export default function (server: Server, ctx: AppContext) {
       throw new InvalidRequestError('invalid uri pattern')
     }
 
-    const publicPatterns = uriPatterns.filter((uri) => !isSpaceRecordUri(uri))
+    const publicPatterns = uriPatterns.filter((uri) => !isSpaceAtUriString(uri))
     const labelMap = await ctx.hydrator.label.getLabelsForSubjects(
       publicPatterns,
       // If sources are provided, use them. Otherwise, use the labelers from the request header

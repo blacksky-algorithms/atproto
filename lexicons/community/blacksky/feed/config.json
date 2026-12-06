@@ -28,7 +28,7 @@
           },
           "space": {
             "type": "string",
-            "description": "Permissioned space backing this feed, as at://{spaceDid}/space/{spaceType}/{skey}. Its presence marks the feed as space-backed. NOT declared format:at-uri — a space URI is not a valid at-uri and would fail that check."
+            "description": "Permissioned space backing this feed, as at:space/{spaceDid}/{spaceType}/{skey}. Its presence marks the feed as space-backed."
           },
           "group": { "type": "string", "format": "at-uri" },
           "createdAt": { "type": "string", "format": "datetime" }

@@ -16,6 +16,12 @@ describe(assertPeerModLabelSubject, () => {
     )
   })
 
+  it('refuses a malformed space uri with the same request error', () => {
+    expect(() =>
+      assertPeerModLabelSubject('at:space/notadid/community.blacksky.feed/x'),
+    ).toThrow('Permissioned-space records cannot be label subjects')
+  })
+
   it('accepts a legacy community-post subject', () => {
     expect(() => assertPeerModLabelSubject(COMMUNITY_POST)).not.toThrow()
   })

@@ -41,10 +41,6 @@ export type CommunityFeedConfig = community.blacksky.feed.config.Main & {
   contentType: 'communityRecord'
   visibility: 'gated'
   authorization: community.blacksky.feed.config.Authorization
-  /**
-   * Present when the feed is backed by a permissioned space. A plain string,
-   * never `format: at-uri` — a space URI is not a valid at-uri.
-   */
   space?: string
 }
 

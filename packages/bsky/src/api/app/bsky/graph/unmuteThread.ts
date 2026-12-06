@@ -1,4 +1,5 @@
-import type { Server } from '@atproto/xrpc-server'
+import { isSpaceAtUriString } from '@atproto/syntax'
+import { InvalidRequestError, type Server } from '@atproto/xrpc-server'
 import type { AppContext } from '../../../../context.js'
 import { app } from '../../../../lexicons/index.js'
 import { MuteOperation_Type } from '../../../../proto/bsync_pb.js'
@@ -8,6 +9,11 @@ export default function (server: Server, ctx: AppContext) {
     auth: ctx.authVerifier.standard,
     handler: async ({ auth, input }) => {
       const { root } = input.body
+      if (isSpaceAtUriString(root)) {
+        throw new InvalidRequestError(
+          'Space thread mutes go through community.blacksky.feed.setThreadMute',
+        )
+      }
       const requester = auth.credentials.iss
       await ctx.bsyncClient.addMuteOperation({
         type: MuteOperation_Type.REMOVE,

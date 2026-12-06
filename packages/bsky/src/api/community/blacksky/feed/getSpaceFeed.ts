@@ -137,10 +137,10 @@ const getSpaceFeedSkeleton = async (
 /**
  * The private read contract for a space-backed feed.
  *
- * `app.bsky.feed.getFeed` cannot serve this: its response declares every post
- * URI `format: at-uri`, and a permissioned-space record URI is not one. The
- * feed generator record stays a public at-uri and remains the feed's
- * identifier; only the query a client chooses for it changes.
+ * `app.bsky.feed.getFeed` cannot serve this: a public endpoint must never
+ * carry permissioned-space records. The feed generator record stays a public
+ * at-uri and remains the feed's identifier; only the query a client chooses
+ * for it changes.
  *
  * Access is decided once here, for the space, and threaded into the view
  * builder. The space is the tenancy key — a feed is a view over one — so a

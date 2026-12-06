@@ -274,6 +274,19 @@ describe('mutes', () => {
       await expect(
         client.addMuteOperation({
           type: MuteOperation_Type.ADD,
+          actorDid: 'did:example:a',
+          subject:
+            'at:space/did:example:space/community.blacksky.feed/private/did:example:b/app.bsky.graph.list/rkey1',
+        }),
+      ).rejects.toEqual(
+        new ConnectError(
+          'space subject aturis must reference a post record',
+          Code.InvalidArgument,
+        ),
+      )
+      await expect(
+        client.addMuteOperation({
+          type: MuteOperation_Type.ADD,
           actorDid: 'invalid',
           subject: 'did:example:b',
         }),
