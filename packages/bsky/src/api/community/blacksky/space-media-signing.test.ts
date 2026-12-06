@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { presignSpaceBlob } from './space-media-presign.js'
+import {
+  presignDeliverySpaceBlob,
+  presignSpaceBlob,
+  spaceMediaDeliveryObjectKey,
+} from './space-media-presign.js'
 import {
   signSpaceMedia,
   spaceMediaExpiry,
@@ -114,8 +118,65 @@ describe('space media signing', () => {
     expect(first).toContain('blocks/did%3Aexample%3Aa/bafy1')
   })
 
-  it('hydrates only referenced space media with signed delivery URLs', async () => {
-    const space = 'at://did:example:space/space/type/key'
+  it('uses a distinct, space-scoped delivery key only when explicitly enabled', async () => {
+    const cfg = {
+      communityMediaDeliveryEnabled: true,
+      communityMediaSigningWindowSeconds: 100,
+      communityMediaMaxImageBytes: 20,
+      communityMediaDeliveryBucketEndpoint: 'https://objects.example',
+      communityMediaDeliveryBucketRegion: 'us-east-1',
+      communityMediaDeliveryBucketName: 'delivery',
+      communityMediaDeliveryBucketAccessKeyId: 'read-access',
+      communityMediaDeliveryBucketSecretAccessKey: 'read-secret',
+    } as any
+    const space = 'at:space/did:example:space/community.blacksky.feed/main'
+    expect(
+      spaceMediaDeliveryObjectKey(space, 'did:example:author', 'bafy1'),
+    ).toBe(
+      'spaces/did:example:space/community.blacksky.feed/main/did:example:author/bafy1',
+    )
+    for (const invalid of [
+      'not an at-uri',
+      'at://did:example:space/space/community.blacksky.feed/main',
+      `${space}/did:example:author/app.bsky.feed.post/3kpost`,
+    ]) {
+      expect(
+        spaceMediaDeliveryObjectKey(invalid, 'did:example:author', 'bafy1'),
+      ).toBeNull()
+    }
+    const url = await presignDeliverySpaceBlob(
+      cfg,
+      space,
+      'did:example:author',
+      { cid: 'bafy1' },
+      101,
+    )
+    expect(url).toContain(
+      'spaces/did%3Aexample%3Aspace/community.blacksky.feed/main/did%3Aexample%3Aauthor/bafy1',
+    )
+    expect(url).toContain('X-Amz-Credential=read-access')
+    expect(
+      await presignDeliverySpaceBlob(
+        cfg,
+        space,
+        'did:example:author',
+        { cid: 'bafy1' },
+        199,
+      ),
+    ).toBe(url)
+    expect(
+      await presignDeliverySpaceBlob(
+        { ...cfg, communityMediaDeliveryEnabled: false },
+        space,
+        'did:example:author',
+        { cid: 'bafy1' },
+        101,
+      ),
+    ).toBeNull()
+  })
+
+  it('keeps Option A for disabled delivery and uses delivery-only credentials when enabled', async () => {
+    const space = 'at:space/did:example:space/community.blacksky.feed/key'
     const cfg = {
       communityMediaSigningSecret: 'secret',
       communityMediaSigningWindowSeconds: 100,
@@ -160,6 +221,7 @@ describe('space media signing', () => {
     )
     const images = image?.images as Array<Record<string, unknown>>
     expect(images[0].thumb).toBe(images[0].fullsize)
+    expect(images[0].fullsize).toContain('blobs')
     expect(video?.playlist).toContain(`space=${encodeURIComponent(space)}`)
     expect(video?.thumbnail).toContain('sig=')
     expect(
@@ -201,5 +263,36 @@ describe('space media signing', () => {
       aspectRatio: undefined,
       presentation: undefined,
     })
+
+    const deliveryImage = await buildCommunityEmbedView(
+      builders,
+      'did:example:author',
+      {
+        $type: 'app.bsky.embed.images',
+        images: [{ image: { ref: { $link: 'bafyimage' }, size: 10 }, alt: '' }],
+      },
+      space,
+      {
+        communityMediaDeliveryEnabled: true,
+        communityMediaSigningWindowSeconds: 100,
+        communityMediaMaxImageBytes: 20,
+        communityMediaDeliveryBucketEndpoint: 'https://delivery.example',
+        communityMediaDeliveryBucketRegion: 'nyc3',
+        communityMediaDeliveryBucketName: 'delivery',
+        communityMediaDeliveryBucketAccessKeyId: 'delivery-read',
+        communityMediaDeliveryBucketSecretAccessKey: 'delivery-secret',
+      } as any,
+    )
+    expect(
+      (deliveryImage?.images as Array<Record<string, string>>)[0].fullsize,
+    ).toContain('delivery.example')
+    expect(
+      (deliveryImage?.images as Array<Record<string, string>>)[0].fullsize,
+    ).toContain(
+      'spaces/did%3Aexample%3Aspace/community.blacksky.feed/key/did%3Aexample%3Aauthor/bafyimage',
+    )
+    expect(
+      (deliveryImage?.images as Array<Record<string, string>>)[0].fullsize,
+    ).toContain('X-Amz-Credential=delivery-read')
   })
 })

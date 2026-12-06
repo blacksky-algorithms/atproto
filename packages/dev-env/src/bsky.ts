@@ -104,6 +104,7 @@ export class TestBsky {
       communityMediaSigningWindowSeconds: 21600,
       communityMediaMaxImageBytes: 20 * 1024 * 1024,
       feedGenSkeletonTimeout: 5 * SECOND,
+      communityMediaDeliveryEnabled: false,
       ...cfg,
       notificationsV2MinRawLimit: cfg.notificationsV2MinRawLimit ?? 300,
       notificationsV2MaxRawItems: cfg.notificationsV2MaxRawItems ?? 3000,

@@ -1,5 +1,6 @@
 import { GetObjectCommand, S3Client } from '@aws-sdk/client-s3'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
+import { SpaceRef, isSpaceRefString } from '@atproto/syntax'
 import type { ServerConfig } from '../../../config.js'
 
 export type SpaceMediaBlob = { cid: string; size?: number }
@@ -26,6 +27,34 @@ export const spaceMediaObjectKey = (did: string, cid: string) =>
   `blocks/${did}/${cid}`
 
 type BucketConfig = NonNullable<ReturnType<typeof spaceMediaConfig>>
+
+export const spaceMediaDeliveryConfig = (cfg: ServerConfig) =>
+  cfg.communityMediaDeliveryEnabled &&
+  cfg.communityMediaDeliveryBucketEndpoint &&
+  cfg.communityMediaDeliveryBucketRegion &&
+  cfg.communityMediaDeliveryBucketName &&
+  cfg.communityMediaDeliveryBucketAccessKeyId &&
+  cfg.communityMediaDeliveryBucketSecretAccessKey
+    ? {
+        endpoint: cfg.communityMediaDeliveryBucketEndpoint,
+        region: cfg.communityMediaDeliveryBucketRegion,
+        bucket: cfg.communityMediaDeliveryBucketName,
+        accessKeyId: cfg.communityMediaDeliveryBucketAccessKeyId,
+        secretAccessKey: cfg.communityMediaDeliveryBucketSecretAccessKey,
+        windowSeconds: cfg.communityMediaSigningWindowSeconds,
+        maxBytes: cfg.communityMediaMaxImageBytes,
+      }
+    : undefined
+
+export const spaceMediaDeliveryObjectKey = (
+  space: string,
+  did: string,
+  cid: string,
+) => {
+  if (!isSpaceRefString(space)) return null
+  const { spaceDid, spaceType, skey } = SpaceRef.parse(space)
+  return `spaces/${spaceDid}/${spaceType}/${skey}/${did}/${cid}`
+}
 
 let cachedClient: { config: string; client: S3Client } | undefined
 
@@ -68,6 +97,34 @@ export async function presignSpaceBlob(
       Bucket: config.bucket,
       Key: spaceMediaObjectKey(did, blob.cid),
     }),
+    {
+      expiresIn: 2 * config.windowSeconds,
+      signingDate: new Date(windowStart * 1000),
+    },
+  )
+}
+
+export async function presignDeliverySpaceBlob(
+  cfg: ServerConfig,
+  space: string,
+  did: string,
+  blob: SpaceMediaBlob,
+  now = Math.floor(Date.now() / 1000),
+): Promise<string | null> {
+  const config = spaceMediaDeliveryConfig(cfg)
+  const key = spaceMediaDeliveryObjectKey(space, did, blob.cid)
+  if (
+    !config ||
+    !key ||
+    (blob.size !== undefined && blob.size > config.maxBytes)
+  ) {
+    return null
+  }
+  const windowStart =
+    Math.floor(now / config.windowSeconds) * config.windowSeconds
+  return getSignedUrl(
+    clientFor(config),
+    new GetObjectCommand({ Bucket: config.bucket, Key: key }),
     {
       expiresIn: 2 * config.windowSeconds,
       signingDate: new Date(windowStart * 1000),
