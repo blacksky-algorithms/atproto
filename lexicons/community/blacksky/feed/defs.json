@@ -31,7 +31,7 @@
         "replyCount": { "type": "integer" },
         "repostCount": {
           "type": "integer",
-          "description": "Present for legacy Blacksky community posts, whose reposts are ordinary public records. Omitted for space posts, which cannot be reposted."
+          "description": "Reposts of the post: public reposts for a legacy Blacksky community post, reposts within its own space for a space post."
         },
         "likeCount": { "type": "integer" },
         "quoteCount": { "type": "integer" },
