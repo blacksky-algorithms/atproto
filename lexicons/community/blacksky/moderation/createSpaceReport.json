@@ -1,0 +1,68 @@
+{
+  "lexicon": 1,
+  "id": "community.blacksky.moderation.createSpaceReport",
+  "defs": {
+    "main": {
+      "type": "procedure",
+      "description": "Report a post in a permissioned space. Space reports go to the community's moderators, never to Ozone.",
+      "input": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": ["subject", "reasonType"],
+          "properties": {
+            "subject": { "type": "ref", "ref": "#subject" },
+            "reasonType": {
+              "type": "string",
+              "description": "A com.atproto.moderation.defs reason type."
+            },
+            "reason": {
+              "type": "string",
+              "maxLength": 20000,
+              "description": "Additional context about why the post is being reported."
+            }
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "id",
+            "reasonType",
+            "subject",
+            "reportedBy",
+            "createdAt"
+          ],
+          "properties": {
+            "id": { "type": "integer" },
+            "reasonType": { "type": "string" },
+            "reason": { "type": "string", "maxLength": 20000 },
+            "subject": { "type": "ref", "ref": "#subject" },
+            "reportedBy": { "type": "string", "format": "did" },
+            "createdAt": { "type": "string", "format": "datetime" }
+          }
+        }
+      },
+      "errors": [
+        {
+          "name": "InvalidSubject",
+          "description": "Subject is not an at:space/ record URI."
+        },
+        {
+          "name": "PostNotFound",
+          "description": "The appview has no such space post."
+        }
+      ]
+    },
+    "subject": {
+      "type": "object",
+      "required": ["uri"],
+      "properties": {
+        "uri": { "type": "string", "format": "at-uri" },
+        "cid": { "type": "string", "format": "cid" }
+      }
+    }
+  }
+}
