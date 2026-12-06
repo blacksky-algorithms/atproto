@@ -786,6 +786,12 @@ const projectRecord = (q: Queryable, op: ProjectionOp): Promise<string> => {
       return projectLabel(q, op)
     case 'community.blacksky.moderation.action':
       return projectModerationAction(q, op)
+    // Declared by the space type but not projected yet; ignoring them keeps a
+    // co-batched record from being rolled back with an unprojectable one.
+    case 'app.bsky.feed.repost':
+    case 'app.bsky.feed.threadgate':
+    case 'app.bsky.feed.postgate':
+      return Promise.resolve('')
     default:
       return Promise.resolve('UnknownCollection')
   }

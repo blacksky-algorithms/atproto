@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { classifyNotificationDomain } from './domain.js'
 
 const publicPost = 'at://did:plc:alice/app.bsky.feed.post/3kpublic'
@@ -54,6 +54,33 @@ describe(classifyNotificationDomain, () => {
     {
       note: 'malformed ordinary uri',
       notification: { uri: 'not-a-uri' },
+      expected: { type: 'invalid' },
+    },
+  ])('$note', ({ notification, expected }) => {
+    expect(classifyNotificationDomain(notification)).toEqual(expected)
+  })
+})
+
+describe('Blacksky space notifications on legacy posts', () => {
+  const legacyPost = 'at://did:plc:bob/community.blacksky.feed.post/3klegacy'
+
+  beforeEach(() => vi.stubEnv('BLACKSKY_SPACE_URI', firstSpace))
+  afterEach(() => vi.unstubAllEnvs())
+
+  test.each([
+    {
+      note: 'Blacksky space reply or quote of a legacy post',
+      notification: { uri: firstPost, reasonSubject: legacyPost },
+      expected: { type: 'space', spaceUri: firstSpace },
+    },
+    {
+      note: 'another space reply or quote of a legacy post',
+      notification: { uri: secondPost, reasonSubject: legacyPost },
+      expected: { type: 'invalid' },
+    },
+    {
+      note: 'Blacksky space record with an ordinary public subject',
+      notification: { uri: firstPost, reasonSubject: publicPost },
       expected: { type: 'invalid' },
     },
   ])('$note', ({ notification, expected }) => {

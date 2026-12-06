@@ -171,6 +171,36 @@ describe('Blacksky Only migration foundation', () => {
       expect(await storedUris()).toEqual([])
     })
 
+    it('ignores declared collections it does not project yet', async () => {
+      const declared = (collection: string) => ({
+        ...postOp(bob, `3k${collection.split('.').at(-1)}`),
+        collection,
+        uri: spaceRecordUri(bob, '3kdeclared', SPACE, collection),
+        recordJson: JSON.stringify({
+          subject: { uri: spaceRecordUri(alice, 'first'), cid: 'bafyfirst' },
+          createdAt: new Date().toISOString(),
+        }),
+      })
+      const res = await project(
+        postOp(alice, 'first'),
+        declared('app.bsky.feed.repost'),
+        declared('app.bsky.feed.threadgate'),
+        declared('app.bsky.feed.postgate'),
+      )
+      expect(res).toEqual({ rejected: '' })
+      expect(await storedUris()).toEqual([spaceRecordUri(alice, 'first')])
+    })
+
+    it('commits nothing when a later op is in an unknown collection', async () => {
+      const res = await project(postOp(alice, 'first'), {
+        ...postOp(bob, 'profile'),
+        collection: 'app.bsky.actor.profile',
+        uri: spaceRecordUri(bob, 'self', SPACE, 'app.bsky.actor.profile'),
+      })
+      expect(res).toEqual({ rejected: 'UnknownCollection' })
+      expect(await storedUris()).toEqual([])
+    })
+
     it('commits nothing when a later op fails in the database', async () => {
       await expect(
         project(postOp(alice, 'first'), {

@@ -1,5 +1,5 @@
 import { Timestamp } from '@bufbuild/protobuf'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { canViewSpace } from '../../../community/blacksky/tenant-gate.js'
 import { paginateNotifications } from './listNotifications.js'
 
@@ -140,5 +140,34 @@ describe(paginateNotifications, () => {
     expect(result.cursor).toBe(
       notification(publicUri(0), 0).timestamp?.toDate().toISOString(),
     )
+  })
+
+  describe('Blacksky space replies and quotes of legacy posts', () => {
+    const legacyPost = 'at://did:plc:viewer/community.blacksky.feed.post/3kl'
+    const rows = [
+      { ...notification(spaceUri(firstSpace, 0), 0), reason: 'reply' },
+      { ...notification(spaceUri(firstSpace, 1), 1), reason: 'quote' },
+      { ...notification(spaceUri(secondSpace, 2), 2), reason: 'reply' },
+    ].map((row) => ({ ...row, reasonSubject: legacyPost }))
+
+    beforeEach(() => vi.stubEnv('BLACKSKY_SPACE_URI', firstSpace))
+    afterEach(() => vi.unstubAllEnvs())
+
+    it.each([
+      ['a member', true, [rows[0].uri, rows[1].uri]],
+      ['a non-member', false, []],
+    ])('are returned to %s only', async (_who, member, expected) => {
+      const { ctx } = contextFor(rows)
+      vi.mocked(canViewSpace).mockImplementation(async (_ctx, space) =>
+        Promise.resolve(member && space === firstSpace),
+      )
+      const result = await paginateNotifications({
+        ctx,
+        limit: 10,
+        viewer: 'did:plc:viewer',
+        mode: 'authorized-union',
+      })
+      expect(result.notifications.map((item) => item.uri)).toEqual(expected)
+    })
   })
 })
