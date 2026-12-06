@@ -43,13 +43,8 @@ export default function (server: Server, ctx: AppContext) {
         labelers,
         viewer: requesterDid,
       })
-      const helperCtx = {
-        hydrator: ctx.hydrator,
-        views: ctx.views,
-        dataplane: ctx.dataplane,
-      }
       const post = await buildCommunityPostView(
-        helperCtx as any,
+        ctx as any,
         hydrateCtx,
         res.post as any,
         0,

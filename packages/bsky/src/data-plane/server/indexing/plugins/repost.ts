@@ -34,31 +34,31 @@ const insertFn = async (
     createdAt: normalizeDatetimeAlways(obj.createdAt),
     indexedAt: timestamp,
   }
-  const [inserted] = await Promise.all([
-    db
-      .insertInto('repost')
-      .values(repost)
-      .onConflict((oc) => oc.doNothing())
-      .returningAll()
-      .executeTakeFirst(),
-    db
-      .insertInto('feed_item')
-      .values({
-        type: 'repost',
-        uri: repost.uri,
-        cid: repost.cid,
-        postUri: repost.subject,
-        originatorDid: repost.creator,
-        sortAt:
-          repost.indexedAt < repost.createdAt
-            ? repost.indexedAt
-            : repost.createdAt,
-      })
-      .onConflict((oc) => oc.doNothing())
-      .executeTakeFirst(),
-  ])
-
-  return inserted || null
+  // A space repost can hold the (creator, subject) slot, so the feed item is
+  // written only for a repost row that was actually inserted.
+  const inserted = await db
+    .insertInto('repost')
+    .values(repost)
+    .onConflict((oc) => oc.doNothing())
+    .returningAll()
+    .executeTakeFirst()
+  if (!inserted) return null
+  await db
+    .insertInto('feed_item')
+    .values({
+      type: 'repost',
+      uri: repost.uri,
+      cid: repost.cid,
+      postUri: repost.subject,
+      originatorDid: repost.creator,
+      sortAt:
+        repost.indexedAt < repost.createdAt
+          ? repost.indexedAt
+          : repost.createdAt,
+    })
+    .onConflict((oc) => oc.doNothing())
+    .executeTakeFirst()
+  return inserted
 }
 
 const findDuplicate = async (

@@ -3,7 +3,7 @@ import * as dcbor from '@ipld/dag-cbor'
 import { CID } from 'multiformats/cid'
 import { sha256 } from 'multiformats/hashes/sha2'
 import type pg from 'pg'
-import { AtUri, isDatetimeString } from '@atproto/syntax'
+import { AtUri, isDatetimeString, isPublicAtUriString } from '@atproto/syntax'
 import {
   blackskySpaceLabelerDids,
   blackskySpaceUri,
@@ -930,8 +930,7 @@ const repostableSubject = (op: ProjectionOp, subject: unknown): boolean => {
   }
   return (
     op.spaceUri === blackskySpaceUri() &&
-    typeof subject === 'string' &&
-    subject.startsWith('at://') &&
+    isPublicAtUriString(subject) &&
     new AtUri(subject).collection === 'community.blacksky.feed.post'
   )
 }

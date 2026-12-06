@@ -9,6 +9,7 @@ import type { app } from '../../../../lexicons/index.js'
 import { uriToAuthorDid } from '../../../../util/uris.js'
 import { communityPostsEnabled, isCommunityUri } from '../membership-guard.js'
 import { spaceOfRecordUri } from '../space-uri.js'
+import { viewableBlackskySpace } from '../tenant-gate.js'
 import {
   type PreAuthorizedSpaces,
   buildCommunityPostView,
@@ -189,18 +190,27 @@ export type RepostSurface = 'following' | 'profile'
 /**
  * Repost records plus the reposters' profiles and viewer state for the
  * community repost items on a merged page. Public reposts of stub posts and
- * projected space reposts both live in the repost table.
+ * projected space reposts both live in the repost table. A space repost the
+ * viewer cannot read is never hydrated, so its item drops: the post it names
+ * may be a legacy post the viewer can see, but the repost itself is private.
  */
 export async function hydrateCommunityReposts(
-  ctx: Pick<AppContext, 'hydrator'>,
+  ctx: HelperCtx,
   hydrateCtx: HydrateCtx,
   items: FeedItem[],
 ): Promise<HydrationState> {
+  const repostUris = items.flatMap((item) =>
+    item.repost && isCommunityUri(item.post.uri) ? [item.repost.uri] : [],
+  )
+  const viewable = repostUris.some((uri) => spaceOfRecordUri(uri))
+    ? await viewableBlackskySpace(ctx as AppContext, hydrateCtx.viewer)
+    : new Set<string>()
   const uris = [
     ...new Set(
-      items.flatMap((item) =>
-        item.repost && isCommunityUri(item.post.uri) ? [item.repost.uri] : [],
-      ),
+      repostUris.filter((uri) => {
+        const space = spaceOfRecordUri(uri)
+        return !space || viewable.has(space)
+      }),
     ),
   ]
   if (uris.length === 0) return {}

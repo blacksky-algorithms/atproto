@@ -4,6 +4,7 @@ import { type RawBuilder, sql } from 'kysely'
 import { keyBy } from '@atproto/common'
 import { lexParse } from '@atproto/lex-json'
 import { NOTIFICATION_REASON } from '../../../api/app/bsky/notification/constants.js'
+import { blackskySpaceUri } from '../../../api/community/blacksky/space-uri.js'
 import type { app } from '../../../lexicons/index.js'
 import type { Service } from '../../../proto/bsky_connect.js'
 import {
@@ -177,23 +178,10 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
               notification."reasonSubject" NOT LIKE 'at:space/%'
             )
           ) OR (
-            notification."recordUri" LIKE 'at:space/%' AND
-            (
-              notification."reasonSubject" IS NULL OR
-              notification."reasonSubject" LIKE 'at:space/%'
-            ) AND EXISTS (
-              SELECT 1 FROM community_post cp
-              WHERE cp.uri = notification."recordUri"
-                AND cp.moderation_flagged_at IS NULL
-                AND cp.space_uri = ANY(${sql.val(allowedSpaceUris)}::text[])
-                AND (
-                  notification."reasonSubject" IS NULL OR EXISTS (
-                    SELECT 1 FROM community_post subject_cp
-                    WHERE subject_cp.uri = notification."reasonSubject"
-                      AND subject_cp.space_uri = cp.space_uri
-                      AND subject_cp.moderation_flagged_at IS NULL
-                  )
-                )
+            notification."recordUri" LIKE 'at:space/%' AND EXISTS (
+              SELECT 1 FROM ${liveSpaceRecords(sql.ref('notification.recordUri'))} AS rec
+              WHERE rec.space_uri = ANY(${sql.val(allowedSpaceUris)}::text[])
+                AND ${spaceSubjectClause(sql.ref('notification.reasonSubject'))}
             )
           )
         )`,
@@ -228,28 +216,15 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
       .where('did', '=', actorDid)
       .select('lastSeenNotifs')
       .executeTakeFirst()
-    const params: unknown[] = [actorDid, lastSeenRes?.lastSeenNotifs ?? '']
-    const result = await db.pool.query<{
-      post_uri: string
-      space_uri: string
-    }>(
-      `SELECT DISTINCT cp.uri AS post_uri, cp.space_uri
-       FROM notification
-       JOIN community_post cp ON cp.uri = notification."recordUri"
-       WHERE notification.did = $1
-         AND notification."sortAt" > $2
-         AND cp.space_uri IS NOT NULL
-         AND cp.moderation_flagged_at IS NULL
-         AND (
-           notification."reasonSubject" IS NULL OR EXISTS (
-             SELECT 1 FROM community_post subject_cp
-             WHERE subject_cp.uri = notification."reasonSubject"
-               AND subject_cp.space_uri = cp.space_uri
-               AND subject_cp.moderation_flagged_at IS NULL
-           )
-         )`,
-      params,
-    )
+    const result = await sql<{ post_uri: string; space_uri: string }>`
+      SELECT DISTINCT notification."recordUri" AS post_uri, rec.space_uri
+      FROM notification
+      CROSS JOIN LATERAL ${liveSpaceRecords(sql.ref('notification.recordUri'))} AS rec
+      WHERE notification.did = ${actorDid}
+        AND notification."sortAt" > ${lastSeenRes?.lastSeenNotifs ?? ''}
+        AND rec.space_uri IS NOT NULL
+        AND ${spaceSubjectClause(sql.ref('notification.reasonSubject'))}
+    `.execute(db.db)
     return {
       spaces: result.rows.map((row) => ({
         postUri: row.post_uri,
@@ -408,11 +383,35 @@ const publicOnlyClause = sql<boolean>`(
   )
 )`
 
-// A space record only surfaces while its community_post row is live.
+// A space notification's record is a projected post or repost, and counts
+// only while that row is live.
+const liveSpaceRecords = (recordUri: RawBuilder<unknown>) => sql`(
+  SELECT cp.space_uri FROM community_post cp
+  WHERE cp.uri = ${recordUri} AND cp.moderation_flagged_at IS NULL
+  UNION ALL
+  SELECT rp.space_uri FROM repost rp
+  WHERE rp.uri = ${recordUri} AND rp."takedownRef" IS NULL
+)`
+
+// Its subject must be live in the record's space, or be a legacy post when the
+// record is in the Blacksky space, matching classifyNotificationDomain.
+const spaceSubjectClause = (
+  reasonSubject: RawBuilder<unknown>,
+) => sql<boolean>`(
+  ${reasonSubject} IS NULL OR EXISTS (
+    SELECT 1 FROM community_post subject_cp
+    WHERE subject_cp.uri = ${reasonSubject}
+      AND subject_cp.moderation_flagged_at IS NULL
+      AND (
+        subject_cp.space_uri = rec.space_uri OR (
+          subject_cp.space_uri IS NULL AND rec.space_uri = ${blackskySpaceUri()}
+        )
+      )
+  )
+)`
+
 const liveSpaceRecordClause = sql<boolean>`(
   notif."recordUri" NOT LIKE 'at:space/%' OR EXISTS (
-    SELECT 1 FROM community_post cp
-    WHERE cp.uri = notif."recordUri"
-      AND cp.moderation_flagged_at IS NULL
+    SELECT 1 FROM ${liveSpaceRecords(sql.ref('notif.recordUri'))} AS rec
   )
 )`

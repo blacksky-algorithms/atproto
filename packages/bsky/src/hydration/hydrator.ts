@@ -283,6 +283,10 @@ export type HydratorConfig = {
   needsReviewTagSources?: readonly DidString[]
 }
 
+const isSpaceRepostUri = (uri: string): uri is AtUriString =>
+  isSpaceRecordUri(uri) &&
+  new AtUri(uri).collection === app.bsky.feed.repost.$type
+
 export class Hydrator {
   actor: ActorHydrator
   external: ExternalHydrator
@@ -1884,15 +1888,16 @@ export class Hydrator {
       ]),
     ]
     const likeUris = collections.get(app.bsky.feed.like.$type) ?? []
-    const repostUris = collections.get(app.bsky.feed.repost.$type) ?? []
+    const repostUris = [...(collections.get(app.bsky.feed.repost.$type) ?? [])]
     const followUris = collections.get(app.bsky.graph.follow.$type) ?? []
     const verificationUris =
       collections.get(app.bsky.graph.verification.$type) ?? []
-    // Space records stay out of the public lookups above and hydrate only
-    // through the gated community path.
+    // Space posts stay out of the public lookups above and hydrate only
+    // through the gated community path; space reposts live in repost.
+    repostUris.push(...uris.filter(isSpaceRepostUri))
     const communityPostUris = [
       ...(collections.get('community.blacksky.feed.post') ?? []),
-      ...uris.filter((uri) => isSpaceRecordUri(uri)),
+      ...uris.filter((uri) => isSpaceRecordUri(uri) && !isSpaceRepostUri(uri)),
     ]
     const [
       posts,
@@ -2058,12 +2063,23 @@ export class Hydrator {
   ): Promise<HydrationState> {
     if (!notifs.length) return { ctx }
     const notificationUris = dedupeStrs(notifs.map((notif) => notif.uri))
-    const authorDids = dedupeStrs(notificationUris.map(uriToAuthorDid))
+    // A community subject post never passes through hydratePosts, which is
+    // what brings in a public subject's author.
+    const communitySubjectUris = notifs.flatMap((notif) =>
+      notif.reasonSubject && isCommunityPostUri(notif.reasonSubject)
+        ? [notif.reasonSubject]
+        : [],
+    )
+    const authorDids = dedupeStrs(
+      [...notificationUris, ...communitySubjectUris].map(uriToAuthorDid),
+    )
 
     // Space records are not at-uris and never reach the record store; they
     // and legacy community stubs hydrate through the gated community path.
     const communityPostUris = new Set<AtUriString>(
-      notificationUris.filter((uri) => isCommunityPostUri(uri)),
+      notificationUris.filter(
+        (uri) => isCommunityPostUri(uri) && !isSpaceRepostUri(uri),
+      ),
     )
     const collections = urisByCollection(
       notificationUris.filter((uri) => !isSpaceRecordUri(uri)),
@@ -2071,7 +2087,10 @@ export class Hydrator {
     const notificationPostUris = collections.get(app.bsky.feed.post.$type) ?? []
     const likeUris = collections.get(app.bsky.feed.like.$type) ?? []
     const followUris = collections.get(app.bsky.graph.follow.$type) ?? []
-    const repostUris = new Set(collections.get(app.bsky.feed.repost.$type))
+    const repostUris = new Set([
+      ...(collections.get(app.bsky.feed.repost.$type) ?? []),
+      ...notificationUris.filter(isSpaceRepostUri),
+    ])
     const postUris = new Set(notificationPostUris)
     const subjectPostUris = new Set<AtUriString>()
     const feedGenUris = new Set<AtUriString>()

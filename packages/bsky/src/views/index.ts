@@ -1029,17 +1029,17 @@ export class Views {
     authorBlocked: boolean
     ancestorAuthorBlocked: boolean
   } {
-    const authorDid = creatorFromUri(item.post.uri)
+    const authorDid = uriToAuthorDid(item.post.uri)
     const originatorDid = item.repost
-      ? creatorFromUri(item.repost.uri)
+      ? uriToAuthorDid(item.repost.uri)
       : authorDid
     const post = state.posts?.get(item.post.uri)
     const parentUri = post?.record.reply?.parent.uri
-    const parentAuthorDid = parentUri && creatorFromUri(parentUri)
+    const parentAuthorDid = parentUri && uriToAuthorDid(parentUri)
     const parent = parentUri ? state.posts?.get(parentUri) : undefined
     const grandparentUri = parent?.record.reply?.parent.uri
     const grandparentAuthorDid =
-      grandparentUri && creatorFromUri(grandparentUri)
+      grandparentUri && uriToAuthorDid(grandparentUri)
     return {
       originatorMuted: this.viewerMuteExists(originatorDid, state),
       originatorRepostMuted:
@@ -2910,7 +2910,9 @@ export class Views {
       | null
     let starterPackUri: AtUriString | undefined
 
-    if (uri.isSpace) {
+    if (uri.isSpace && uri.collection === app.bsky.feed.repost.$type) {
+      recordInfo = state.reposts?.get(notif.uri as AtUriString)
+    } else if (uri.isSpace) {
       // Space posts are hydrated into `posts` under their full space uri; a
       // missing one means deleted or no longer viewable, which reads the same
       // way to the client as a deleted community post.

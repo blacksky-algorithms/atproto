@@ -10,7 +10,12 @@ import {
   it,
   vi,
 } from 'vitest'
-import { type SeedClient, TestNetwork, usersSeed } from '@atproto/dev-env'
+import {
+  RecordRef,
+  type SeedClient,
+  TestNetwork,
+  usersSeed,
+} from '@atproto/dev-env'
 import type { DidString } from '@atproto/syntax'
 import communityRoutes from '../../src/data-plane/server/routes/community.js'
 import feedRoutes from '../../src/data-plane/server/routes/feeds.js'
@@ -326,12 +331,28 @@ describe('space launch parity', () => {
       ).resolves.toEqual({ count: 0 })
     })
 
+    it('indexes no feed item for a public repost that collides with a space repost', async () => {
+      const stubPost = await insertLegacy(carol, 'stub')
+      await project(repost(bob, 'r', stubPost))
+      const publicRepost = await sc.repost(bob, new RecordRef(stubPost, CID))
+      await network.processAll()
+
+      const uri = publicRepost.uri.toString()
+      const { rows } = await db.pool.query(
+        `SELECT (SELECT count(*) FROM repost WHERE uri = $1)::int AS reposts,
+                (SELECT count(*) FROM feed_item WHERE uri = $1)::int AS items`,
+        [uri],
+      )
+      expect(rows).toEqual([{ reposts: 0, items: 0 }])
+    })
+
     it('ignores reposts of another space or of a public post', async () => {
       await project(
         post(alice, 'other', {}, OTHER),
         repost(bob, 'cross', postUri(alice, 'other', OTHER)),
         repost(bob, 'public', `at://${alice}/app.bsky.feed.post/3kpublic`),
         repost(bob, 'stubelsewhere', legacyUri(alice, 'x'), { space: OTHER }),
+        repost(bob, 'malformed', 'at://'),
       )
       const { rows } = await db.pool.query(
         'SELECT 1 FROM repost WHERE space_uri IS NOT NULL',
@@ -387,6 +408,115 @@ describe('space launch parity', () => {
   })
 
   describe('XRPC reads', () => {
+    const asLegacyMembers = () =>
+      vi
+        .spyOn(network.bsky.ctx.dataplane, 'checkCommunityMembership')
+        .mockResolvedValue({ isMember: true } as any)
+
+    it('never shows a space repost of a legacy post to a viewer outside the space', async () => {
+      asLegacyMembers()
+      const stubPost = await insertLegacy(carol, 'stub')
+      const repostUri = recordUri(alice, 'app.bsky.feed.repost', 'r')
+      await project(repost(alice, 'r', stubPost))
+      members.add(bob)
+      const reasons = async (did: string) =>
+        (
+          await xrpc(did, 'app.bsky.feed.getAuthorFeed', { actor: alice })
+        ).body.feed.flatMap((item: any) =>
+          item.reason ? [item.reason.uri] : [],
+        )
+
+      await expect(reasons(bob)).resolves.toEqual([repostUri])
+      await expect(reasons(carol)).resolves.toEqual([])
+    })
+
+    it('delivers space repost notifications to a space member only', async () => {
+      const subject = postUri(alice, 'p')
+      const repostUri = recordUri(bob, 'app.bsky.feed.repost', 'r')
+      await project(
+        post(alice, 'p'),
+        repost(bob, 'r', subject, { notify: [alice] }),
+      )
+      members.add(alice)
+      const read = async () => ({
+        list: await xrpc(
+          alice,
+          'community.blacksky.notification.listNotifications',
+          {},
+        ),
+        grouped: await xrpc(
+          alice,
+          'community.blacksky.notification.getGroupedNotifications',
+          {},
+        ),
+        unread: await xrpc(
+          alice,
+          'community.blacksky.notification.getUnreadCount',
+          {},
+        ),
+      })
+
+      const member = await read()
+      expect(member.list.status).toBe(200)
+      expect(member.list.body.notifications).toEqual([
+        expect.objectContaining({
+          uri: repostUri,
+          reason: 'repost',
+          reasonSubject: subject,
+          author: expect.objectContaining({ did: bob }),
+          record: expect.objectContaining({ $type: 'app.bsky.feed.repost' }),
+        }),
+      ])
+      expect(member.grouped.status).toBe(200)
+      expect(JSON.stringify(member.grouped.body.groups)).toContain(subject)
+      expect(member.unread.body).toEqual({ count: 1 })
+
+      members.delete(alice)
+      const outsider = await read()
+      expect(outsider.list.body.notifications).toEqual([])
+      expect(outsider.grouped.body.groups).toEqual([])
+      expect(outsider.unread.body).toEqual({ count: 0 })
+    })
+
+    it('keeps signed media on a space post read through getCommunityPost', async () => {
+      const cfgValues = (network.bsky.ctx.cfg as any).cfg
+      const saved = { ...cfgValues }
+      Object.assign(cfgValues, {
+        communityMediaDeliveryEnabled: false,
+        communityMediaSigningSecret: 'secret',
+        communityMediaBucketEndpoint: 'https://objects.example',
+        communityMediaBucketRegion: 'us-east-1',
+        communityMediaBucketName: 'blobs',
+        communityMediaBucketAccessKeyId: 'access',
+        communityMediaBucketSecretAccessKey: 'secret',
+      })
+      try {
+        const subject = postUri(alice, 'video')
+        await project(
+          post(alice, 'video', {
+            embed: {
+              $type: 'app.bsky.embed.video',
+              video: { ref: { $link: CID }, mimeType: 'video/mp4', size: 10 },
+            },
+          }),
+        )
+        members.add(bob)
+        const res = await xrpc(
+          bob,
+          'community.blacksky.feed.getCommunityPost',
+          {
+            uri: subject,
+          },
+        )
+        expect(res.status).toBe(200)
+        expect(
+          new URL(res.body.post.embed.playlist).searchParams.get('sig'),
+        ).toBeTruthy()
+      } finally {
+        Object.assign(cfgValues, saved)
+      }
+    })
+
     it('hydrates Blacksky space posts and reposts on standard feeds, per viewer', async () => {
       // The feedgen membership list is a separate database the test network
       // does not run; the space gate below is the real one.
