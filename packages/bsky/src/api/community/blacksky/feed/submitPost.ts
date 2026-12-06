@@ -21,8 +21,21 @@ const COMMUNITY_POST_COLLECTION = 'community.blacksky.feed.post'
 export default function (server: Server, ctx: AppContext) {
   server.add(community.blacksky.feed.submitPost, {
     auth: ctx.authVerifier.standard,
-    handler: async ({ input, auth }) => {
+    handler: async ({ input, auth, req }) => {
       const requesterDid = auth.credentials.iss
+
+      const features = ctx.featureGatesClient.scope(
+        ctx.featureGatesClient.parseUserContextFromHandler({
+          viewer: requesterDid,
+          req,
+        }),
+      )
+      if (features.checkGate(features.Gate.BlackskyOnlyMigration)) {
+        throw new InvalidRequestError(
+          'Please update the Blacksky app to continue posting Blacksky Only.',
+          'UpdateRequired',
+        )
+      }
 
       const { isMember } = await ctx.dataplane.checkCommunityMembership({
         did: requesterDid,

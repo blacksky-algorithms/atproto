@@ -5,13 +5,18 @@ import { sha256 } from 'multiformats/hashes/sha2'
 import type pg from 'pg'
 import { AtUri } from '@atproto/syntax'
 import {
+  blackskySpaceLabelerDids,
+  blackskySpaceUri,
   isSpaceRecordUri,
   spaceOfRecordUri,
   spaceRecordAuthor,
 } from '../../../api/community/blacksky/space-uri.js'
 import type { Service } from '../../../proto/bsky_connect.js'
+import type { ProjectCommunityRecordRequest } from '../../../proto/bsky_pb.js'
 import type { Database } from '../db/index.js'
 import { communityPostFromRow } from './community-util.js'
+
+type Queryable = Pick<pg.Pool, 'query'>
 
 function parseJson(input: string): any | undefined {
   try {
@@ -36,11 +41,11 @@ function extractQuotedCommunityUri(embedJson: string): string | null {
 
 // True when a direct or list-based block exists in either direction.
 async function blockExistsBetween(
-  db: Database,
+  q: Queryable,
   a: string,
   b: string,
 ): Promise<boolean> {
-  const direct = await db.pool.query(
+  const direct = await q.query(
     `SELECT 1 FROM actor_block
      WHERE (creator = $1 AND "subjectDid" = $2)
         OR (creator = $2 AND "subjectDid" = $1)
@@ -48,7 +53,7 @@ async function blockExistsBetween(
     [a, b],
   )
   if (direct.rowCount && direct.rowCount > 0) return true
-  const viaList = await db.pool.query(
+  const viaList = await q.query(
     `SELECT 1 FROM list_block lb
      JOIN list_item li ON li."listUri" = lb."subjectUri"
      WHERE (lb.creator = $1 AND li."subjectDid" = $2)
@@ -60,7 +65,7 @@ async function blockExistsBetween(
 }
 
 async function threadgatePermitsReply(
-  db: Database,
+  q: Queryable,
   opts: {
     rules: unknown
     rootCreator: string
@@ -84,19 +89,19 @@ async function threadgatePermitsReply(
       )
       if (mentioned) return true
     } else if (t.endsWith('#followingRule')) {
-      const res = await db.pool.query(
+      const res = await q.query(
         `SELECT 1 FROM follow WHERE creator = $1 AND "subjectDid" = $2 LIMIT 1`,
         [opts.rootCreator, opts.replier],
       )
       if (res.rowCount && res.rowCount > 0) return true
     } else if (t.endsWith('#followerRule')) {
-      const res = await db.pool.query(
+      const res = await q.query(
         `SELECT 1 FROM follow WHERE creator = $1 AND "subjectDid" = $2 LIMIT 1`,
         [opts.replier, opts.rootCreator],
       )
       if (res.rowCount && res.rowCount > 0) return true
     } else if (t.endsWith('#listRule') && rule.list) {
-      const res = await db.pool.query(
+      const res = await q.query(
         `SELECT 1 FROM list_item WHERE "listUri" = $1 AND "subjectDid" = $2 LIMIT 1`,
         [rule.list, opts.replier],
       )
@@ -104,6 +109,83 @@ async function threadgatePermitsReply(
     }
   }
   return false
+}
+
+// A block in either direction between the replier and the root or parent
+// author severs the interaction entirely, matching app.bsky reply semantics.
+async function replyRejection(
+  q: Queryable,
+  post: { creator: string; replyRoot: string; replyParent?: string | null },
+): Promise<string | null> {
+  const rootRes = await q.query(
+    `SELECT creator, facets, "threadgateAllow" FROM community_post WHERE uri = $1`,
+    [post.replyRoot],
+  )
+  const root = rootRes.rows[0]
+  const ancestorAuthors = new Set<string>()
+  if (root?.creator) ancestorAuthors.add(root.creator)
+  if (post.replyParent && post.replyParent !== post.replyRoot) {
+    const parentRes = await q.query(
+      `SELECT creator FROM community_post WHERE uri = $1`,
+      [post.replyParent],
+    )
+    if (parentRes.rows[0]?.creator) {
+      ancestorAuthors.add(parentRes.rows[0].creator)
+    }
+  }
+  ancestorAuthors.delete(post.creator)
+  for (const ancestor of ancestorAuthors) {
+    if (await blockExistsBetween(q, ancestor, post.creator)) {
+      return 'BlockedFromReply'
+    }
+  }
+  if (!root || root.threadgateAllow == null || post.creator === root.creator) {
+    return null
+  }
+  const allowed = await threadgatePermitsReply(q, {
+    rules: root.threadgateAllow,
+    rootCreator: root.creator,
+    rootFacets: root.facets,
+    replier: post.creator,
+  })
+  return allowed ? null : 'ReplyNotAllowed'
+}
+
+// Legacy threadgates and postgates bind every reply and quote of a legacy
+// post, whether it arrives by direct submission or by space projection.
+async function interactionRejection(
+  q: Queryable,
+  post: {
+    creator: string
+    replyRoot?: string | null
+    replyParent?: string | null
+    embed?: string | null
+  },
+): Promise<string | null> {
+  if (post.replyRoot) {
+    const rejected = await replyRejection(q, {
+      creator: post.creator,
+      replyRoot: post.replyRoot,
+      replyParent: post.replyParent,
+    })
+    if (rejected) return rejected
+  }
+  const quotedUri = post.embed ? extractQuotedCommunityUri(post.embed) : null
+  if (!quotedUri) return null
+  const gateRes = await q.query(
+    `SELECT creator, "embeddingRules" FROM community_post WHERE uri = $1`,
+    [quotedUri],
+  )
+  const quoted = gateRes.rows[0]
+  const rules = quoted?.embeddingRules
+  const disabled =
+    Array.isArray(rules) &&
+    rules.some(
+      (r: any) => r?.$type === 'community.blacksky.feed.postgate#disableRule',
+    )
+  return disabled && post.creator !== quoted.creator
+    ? 'EmbeddingDisabled'
+    : null
 }
 
 function inflateForHashing(v: unknown): unknown {
@@ -260,10 +342,10 @@ export default (
       const { actorDid, limit, cursor } = req
       const params: unknown[] = [actorDid, limit + 1]
       let query = `SELECT * FROM community_post
-        WHERE creator = $1 AND space_uri IS NULL AND ${UNFLAGGED}`
+        WHERE creator = $1 AND ${blackskyTierClause(null, params)}
+          AND ${UNFLAGGED}`
       if (cursor) {
-        query += ` AND "sortAt" < $3`
-        params.push(cursor)
+        query += ` AND "sortAt" < $${params.push(cursor)}`
       }
       query += ` ORDER BY "sortAt" DESC LIMIT $2`
 
@@ -337,66 +419,13 @@ export default (
           return { cid: cidStr, cidVerified: false }
         }
 
-        // Threadgate: the root post's allow rules gate replies. A block in
-        // either direction between the replier and the root or parent author
-        // severs the interaction entirely, matching app.bsky reply semantics.
-        if (req.replyRoot) {
-          const rootRes = await db.pool.query(
-            `SELECT creator, facets, "threadgateAllow" FROM community_post WHERE uri = $1`,
-            [req.replyRoot],
-          )
-          const root = rootRes.rows[0]
-          const ancestorAuthors = new Set<string>()
-          if (root?.creator) ancestorAuthors.add(root.creator)
-          if (req.replyParent && req.replyParent !== req.replyRoot) {
-            const parentRes = await db.pool.query(
-              `SELECT creator FROM community_post WHERE uri = $1`,
-              [req.replyParent],
-            )
-            if (parentRes.rows[0]?.creator) {
-              ancestorAuthors.add(parentRes.rows[0].creator)
-            }
-          }
-          ancestorAuthors.delete(req.creator)
-          for (const ancestor of ancestorAuthors) {
-            if (await blockExistsBetween(db, ancestor, req.creator)) {
-              return { cid: cidStr, cidVerified, rejected: 'BlockedFromReply' }
-            }
-          }
-          if (root && root.threadgateAllow != null) {
-            const allowed = await threadgatePermitsReply(db, {
-              rules: root.threadgateAllow,
-              rootCreator: root.creator,
-              rootFacets: root.facets,
-              replier: req.creator,
-            })
-            if (!allowed && req.creator !== root.creator) {
-              return { cid: cidStr, cidVerified, rejected: 'ReplyNotAllowed' }
-            }
-          }
-        }
-
-        // Postgate: a quoted community post may disable embedding.
-        if (req.embed) {
-          const quotedUri = extractQuotedCommunityUri(req.embed)
-          if (quotedUri) {
-            const gateRes = await db.pool.query(
-              `SELECT creator, "embeddingRules" FROM community_post WHERE uri = $1`,
-              [quotedUri],
-            )
-            const quoted = gateRes.rows[0]
-            const rules = quoted?.embeddingRules
-            const disabled =
-              Array.isArray(rules) &&
-              rules.some(
-                (r: any) =>
-                  r?.$type === 'community.blacksky.feed.postgate#disableRule',
-              )
-            if (disabled && req.creator !== quoted.creator) {
-              return { cid: cidStr, cidVerified, rejected: 'EmbeddingDisabled' }
-            }
-          }
-        }
+        const rejected = await interactionRejection(db.pool, {
+          creator: req.creator,
+          replyRoot: req.replyRoot,
+          replyParent: req.replyParent,
+          embed: req.embed,
+        })
+        if (rejected) return { cid: cidStr, cidVerified, rejected }
 
         const now = new Date().toISOString()
         const writeRes = await db.pool.query(
@@ -439,7 +468,7 @@ export default (
         }
 
         try {
-          await writeCommunityNotifications(db, {
+          await writeCommunityNotifications(db.pool, {
             uri: req.uri,
             cid: cidStr,
             creator: req.creator,
@@ -462,106 +491,25 @@ export default (
       }
     },
 
-    async projectCommunityRecord(req) {
-      if (req.collection === 'app.bsky.feed.post') {
-        if (req.operation === 'delete') {
-          await db.pool.query(
-            'DELETE FROM community_post WHERE uri = $1 AND space_uri = $2',
-            [req.uri, req.spaceUri],
-          )
-          return { rejected: '' }
+    async projectCommunityRecords(req) {
+      const client = await db.pool.connect()
+      try {
+        await client.query('BEGIN')
+        for (const op of req.ops) {
+          const rejected = await projectRecord(client, op)
+          if (rejected) {
+            await client.query('ROLLBACK')
+            return { rejected }
+          }
         }
-        const record = parseJson(req.recordJson)
-        if (
-          req.operation !== 'create' ||
-          !record?.createdAt ||
-          typeof record.text !== 'string'
-        )
-          return { rejected: 'InvalidRecord' }
-        const rkey = req.uri.split('/').at(-1) ?? ''
-        const facets = record.facets ? JSON.stringify(record.facets) : null
-        const embed = record.embed ? JSON.stringify(record.embed) : null
-        const replyRoot = record.reply?.root?.uri ?? null
-        const replyParent = record.reply?.parent?.uri ?? null
-        await db.pool.query(
-          'INSERT INTO community_post (uri,cid,rkey,creator,text,facets,"replyRoot","replyRootCid","replyParent","replyParentCid",embed,langs,labels,tags,"createdAt","indexedAt",space_uri,projection_revision) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) ON CONFLICT (uri) DO UPDATE SET cid=EXCLUDED.cid,text=EXCLUDED.text,facets=EXCLUDED.facets,"replyRoot"=EXCLUDED."replyRoot","replyRootCid"=EXCLUDED."replyRootCid","replyParent"=EXCLUDED."replyParent","replyParentCid"=EXCLUDED."replyParentCid",embed=EXCLUDED.embed,langs=EXCLUDED.langs,labels=EXCLUDED.labels,tags=EXCLUDED.tags,projection_revision=EXCLUDED.projection_revision WHERE community_post.space_uri = EXCLUDED.space_uri',
-          [
-            req.uri,
-            req.cid,
-            rkey,
-            req.author,
-            record.text,
-            facets,
-            replyRoot,
-            record.reply?.root?.cid ?? null,
-            replyParent,
-            record.reply?.parent?.cid ?? null,
-            embed,
-            Array.isArray(record.langs) ? record.langs.join(',') : null,
-            record.labels ? JSON.stringify(record.labels) : null,
-            Array.isArray(record.tags) ? record.tags.join(',') : null,
-            record.createdAt,
-            new Date().toISOString(),
-            req.spaceUri,
-            req.revision,
-          ],
-        )
-        await writeCommunityNotifications(db, {
-          uri: req.uri,
-          cid: req.cid,
-          creator: req.author,
-          facets,
-          embed,
-          replyParent,
-          createdAt: record.createdAt,
-          allowedRecipients: new Set(req.allowedNotificationDids),
-        })
+        await client.query('COMMIT')
         return { rejected: '' }
+      } catch (err) {
+        await client.query('ROLLBACK')
+        throw err
+      } finally {
+        client.release()
       }
-      if (req.collection === 'app.bsky.feed.like') {
-        if (req.operation === 'delete') {
-          await db.pool.query(
-            'DELETE FROM "like" WHERE uri = $1 AND space_uri = $2',
-            [req.uri, req.spaceUri],
-          )
-        } else if (req.operation === 'create') {
-          const record = parseJson(req.recordJson)
-          const subject = record?.subject?.uri
-          if (!subject) return { rejected: 'InvalidRecord' }
-          await db.pool.query(
-            'INSERT INTO "like" (uri, cid, creator, subject, "subjectCid", "createdAt", "indexedAt", space_uri) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (uri) DO NOTHING',
-            [
-              req.uri,
-              req.cid,
-              req.author,
-              subject,
-              record.subject?.cid ?? '',
-              record.createdAt ?? new Date().toISOString(),
-              new Date().toISOString(),
-              req.spaceUri,
-            ],
-          )
-        }
-        return { rejected: '' }
-      }
-      if (req.collection === 'community.blacksky.moderation.action') {
-        if (req.operation === 'flag') {
-          const record = parseJson(req.recordJson)
-          const subject = record?.subject?.uri
-          if (!subject) return { rejected: 'InvalidRecord' }
-          await db.pool.query(
-            'UPDATE community_post SET moderation_flagged_at = now()::text, moderation_flagged_by = $2 WHERE uri = $1 AND space_uri = $3',
-            [subject, req.actionUri || req.uri, req.spaceUri],
-          )
-        } else if (req.operation === 'unflag') {
-          await db.pool.query(
-            'UPDATE community_post SET moderation_flagged_at = NULL, moderation_flagged_by = NULL WHERE moderation_flagged_by = $1 AND space_uri = $2',
-            [req.actionUri, req.spaceUri],
-          )
-        }
-        return { rejected: '' }
-      }
-      return { rejected: 'UnknownCollection' }
     },
 
     async deleteCommunityPost(req) {
@@ -587,12 +535,12 @@ export default (
       const allowedSpaceUris = req.allowedSpaceUris ?? []
       const parentSpace = spaceOfRecordUri(parentUri)
       const params: unknown[] = [parentUri, limit + 1]
-      const spaceParameter = parentSpace ? params.push(parentSpace) : 0
+      const tierClause = blackskyTierClause(parentSpace, params)
       const allowedParameter = params.push(allowedSpaceUris)
       // parentUri is the THREAD ROOT URI; returns every descendant for tree assembly.
       let query = `SELECT * FROM community_post
         WHERE "replyRoot" = $1 AND ${UNFLAGGED}
-          AND ${sameSpaceClause(parentSpace, spaceParameter)}
+          AND ${tierClause}
           AND (space_uri IS NULL OR space_uri = ANY($${allowedParameter}::text[]))`
       if (cursor) {
         query += ` AND "sortAt" < $${params.push(cursor)}`
@@ -615,11 +563,12 @@ export default (
 
     async getCommunityPostReplyCount(req) {
       const { uri } = req
-      const space = spaceOfRecordUri(uri)
+      const params: unknown[] = [uri]
       const res = await db.pool.query(
         `SELECT COUNT(*) as count FROM community_post
-         WHERE "replyParent" = $1 AND ${UNFLAGGED} AND ${sameSpaceClause(space)}`,
-        space ? [uri, space] : [uri],
+         WHERE "replyParent" = $1 AND ${UNFLAGGED}
+           AND ${blackskyTierClause(spaceOfRecordUri(uri), params)}`,
+        params,
       )
       const count = parseInt(res.rows[0]?.count ?? '0', 10)
       return { count }
@@ -734,11 +683,11 @@ export default (
       const root = rootRes.rows[0]
       if (!root) return { allowed: true }
       if (root.creator === viewerDid) return { allowed: true }
-      if (await blockExistsBetween(db, root.creator, viewerDid)) {
+      if (await blockExistsBetween(db.pool, root.creator, viewerDid)) {
         return { allowed: false }
       }
       if (root.threadgateAllow == null) return { allowed: true }
-      const allowed = await threadgatePermitsReply(db, {
+      const allowed = await threadgatePermitsReply(db.pool, {
         rules: root.threadgateAllow,
         rootCreator: root.creator,
         rootFacets: root.facets,
@@ -765,10 +714,9 @@ export default (
       // Replies are included so the client can assemble Following-style
       // thread slices; its tuners collapse threads and drop orphans.
       let query = `SELECT * FROM community_post
-        WHERE space_uri IS NULL AND ${UNFLAGGED}`
+        WHERE ${blackskyTierClause(null, params)} AND ${UNFLAGGED}`
       if (cursor) {
-        query += ` AND "sortAt" < $2`
-        params.push(cursor)
+        query += ` AND "sortAt" < $${params.push(cursor)}`
       }
       query += ` ORDER BY "sortAt" DESC LIMIT $1`
 
@@ -826,6 +774,197 @@ export default (
   }
 }
 
+type ProjectionOp = ProjectCommunityRecordRequest
+
+const projectRecord = (q: Queryable, op: ProjectionOp): Promise<string> => {
+  switch (op.collection) {
+    case 'app.bsky.feed.post':
+      return projectPost(q, op)
+    case 'app.bsky.feed.like':
+      return projectLike(q, op)
+    case 'com.atproto.label.record':
+      return projectLabel(q, op)
+    case 'community.blacksky.moderation.action':
+      return projectModerationAction(q, op)
+    default:
+      return Promise.resolve('UnknownCollection')
+  }
+}
+
+// A backfilled copy of a legacy post keeps the legacy rkey; the legacy row stays
+// the only row for that post.
+const isLegacyCopy = async (q: Queryable, op: ProjectionOp, rkey: string) => {
+  if (op.spaceUri !== blackskySpaceUri()) return false
+  const res = await q.query(
+    `SELECT 1 FROM community_post
+     WHERE creator = $1 AND rkey = $2 AND space_uri IS NULL LIMIT 1`,
+    [op.author, rkey],
+  )
+  return (res.rowCount ?? 0) > 0
+}
+
+async function projectPost(q: Queryable, op: ProjectionOp): Promise<string> {
+  if (op.operation === 'delete') {
+    await q.query(
+      'DELETE FROM community_post WHERE uri = $1 AND space_uri = $2',
+      [op.uri, op.spaceUri],
+    )
+    return ''
+  }
+  const record = parseJson(op.recordJson)
+  if (
+    op.operation !== 'create' ||
+    !record?.createdAt ||
+    typeof record.text !== 'string'
+  ) {
+    return 'InvalidRecord'
+  }
+  const rkey = new AtUri(op.uri).rkey
+  if (await isLegacyCopy(q, op, rkey)) return ''
+  const facets = record.facets ? JSON.stringify(record.facets) : null
+  const embed = record.embed ? JSON.stringify(record.embed) : null
+  const replyRoot = record.reply?.root?.uri ?? null
+  const replyParent = record.reply?.parent?.uri ?? null
+  // A gated reply or quote is dropped, not rejected: the batch is the author's
+  // whole commit and its other records are still valid.
+  if (
+    await interactionRejection(q, {
+      creator: op.author,
+      replyRoot,
+      replyParent,
+      embed,
+    })
+  ) {
+    return ''
+  }
+  await q.query(
+    'INSERT INTO community_post (uri,cid,rkey,creator,text,facets,"replyRoot","replyRootCid","replyParent","replyParentCid",embed,langs,labels,tags,"createdAt","indexedAt",space_uri,projection_revision) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) ON CONFLICT (uri) DO UPDATE SET cid=EXCLUDED.cid,text=EXCLUDED.text,facets=EXCLUDED.facets,"replyRoot"=EXCLUDED."replyRoot","replyRootCid"=EXCLUDED."replyRootCid","replyParent"=EXCLUDED."replyParent","replyParentCid"=EXCLUDED."replyParentCid",embed=EXCLUDED.embed,langs=EXCLUDED.langs,labels=EXCLUDED.labels,tags=EXCLUDED.tags,projection_revision=EXCLUDED.projection_revision WHERE community_post.space_uri = EXCLUDED.space_uri',
+    [
+      op.uri,
+      op.cid,
+      rkey,
+      op.author,
+      record.text,
+      facets,
+      replyRoot,
+      record.reply?.root?.cid ?? null,
+      replyParent,
+      record.reply?.parent?.cid ?? null,
+      embed,
+      Array.isArray(record.langs) ? record.langs.join(',') : null,
+      record.labels ? JSON.stringify(record.labels) : null,
+      Array.isArray(record.tags) ? record.tags.join(',') : null,
+      record.createdAt,
+      new Date().toISOString(),
+      op.spaceUri,
+      op.revision,
+    ],
+  )
+  await writeCommunityNotifications(q, {
+    uri: op.uri,
+    cid: op.cid,
+    creator: op.author,
+    facets,
+    embed,
+    replyParent,
+    createdAt: record.createdAt,
+    allowedRecipients: new Set(op.allowedNotificationDids),
+  })
+  return ''
+}
+
+async function projectLike(q: Queryable, op: ProjectionOp): Promise<string> {
+  if (op.operation === 'delete') {
+    await q.query('DELETE FROM "like" WHERE uri = $1 AND space_uri = $2', [
+      op.uri,
+      op.spaceUri,
+    ])
+  } else if (op.operation === 'create') {
+    const record = parseJson(op.recordJson)
+    const subject = record?.subject?.uri
+    if (!subject) return 'InvalidRecord'
+    await q.query(
+      'INSERT INTO "like" (uri, cid, creator, subject, "subjectCid", "createdAt", "indexedAt", space_uri) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (uri) DO NOTHING',
+      [
+        op.uri,
+        op.cid,
+        op.author,
+        subject,
+        record.subject?.cid ?? '',
+        record.createdAt ?? new Date().toISOString(),
+        new Date().toISOString(),
+        op.spaceUri,
+      ],
+    )
+  }
+  return ''
+}
+
+// Any member can write a label record into their own repo, so only the
+// configured labelers count, and only against a record in the same space
+// (0016 §13.5). Anything else is ignored rather than failing the batch.
+async function projectLabel(q: Queryable, op: ProjectionOp): Promise<string> {
+  if (op.operation === 'delete') {
+    await q.query('DELETE FROM space_label WHERE record_uri = $1', [op.uri])
+    return ''
+  }
+  if (
+    op.spaceUri !== blackskySpaceUri() ||
+    !blackskySpaceLabelerDids().includes(op.author)
+  ) {
+    return ''
+  }
+  const record = parseJson(op.recordJson)
+  if (
+    op.operation !== 'create' ||
+    typeof record?.uri !== 'string' ||
+    typeof record.val !== 'string' ||
+    typeof record.cts !== 'string'
+  ) {
+    return 'InvalidRecord'
+  }
+  if (spaceOfRecordUri(record.uri) !== op.spaceUri) return ''
+  await q.query(
+    `INSERT INTO space_label (record_uri, space_uri, src, uri, cid, val, cts, exp)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+     ON CONFLICT (record_uri) DO UPDATE SET
+       uri = EXCLUDED.uri, cid = EXCLUDED.cid, val = EXCLUDED.val,
+       cts = EXCLUDED.cts, exp = EXCLUDED.exp`,
+    [
+      op.uri,
+      op.spaceUri,
+      op.author,
+      record.uri,
+      typeof record.cid === 'string' ? record.cid : '',
+      record.val,
+      record.cts,
+      typeof record.exp === 'string' ? record.exp : null,
+    ],
+  )
+  return ''
+}
+
+async function projectModerationAction(
+  q: Queryable,
+  op: ProjectionOp,
+): Promise<string> {
+  if (op.operation === 'flag') {
+    const record = parseJson(op.recordJson)
+    const subject = record?.subject?.uri
+    if (!subject) return 'InvalidRecord'
+    await q.query(
+      'UPDATE community_post SET moderation_flagged_at = now()::text, moderation_flagged_by = $2 WHERE uri = $1 AND space_uri = $3',
+      [subject, op.actionUri || op.uri, op.spaceUri],
+    )
+  } else if (op.operation === 'unflag') {
+    await q.query(
+      'UPDATE community_post SET moderation_flagged_at = NULL, moderation_flagged_by = NULL WHERE moderation_flagged_by = $1 AND space_uri = $2',
+      [op.actionUri, op.spaceUri],
+    )
+  }
+  return ''
+}
+
 /**
  * `<sortAt>::<cid>`. The cid tiebreak is load-bearing: `sortAt` is a timestamp
  * string and a space projects several records in the same millisecond often
@@ -860,6 +999,19 @@ const UNFLAGGED = 'moderation_flagged_at IS NULL'
 const sameSpaceClause = (space: string | null, parameter = 2): string =>
   space ? `space_uri = $${parameter}` : 'space_uri IS NULL'
 
+/**
+ * Legacy community posts and the Blacksky space's posts are one community's
+ * content, so Blacksky reads and threads mix the two; every other space stays
+ * isolated.
+ */
+const blackskyTierClause = (space: string | null, params: unknown[]) => {
+  const blackskySpace = blackskySpaceUri()
+  if (blackskySpace && (!space || space === blackskySpace)) {
+    return `(space_uri IS NULL OR space_uri = $${params.push(blackskySpace)})`
+  }
+  return space ? `space_uri = $${params.push(space)}` : 'space_uri IS NULL'
+}
+
 const sameLikeSpaceClause = (
   space: string | null,
   parameter: number,
@@ -878,7 +1030,7 @@ const authorOfUri = (uri: string | undefined): string | null =>
   spaceRecordAuthor(uri) ?? didFromAtUri(uri)
 
 async function writeCommunityNotifications(
-  db: Database,
+  q: Queryable,
   args: {
     uri: string
     cid: string
@@ -955,7 +1107,7 @@ async function writeCommunityNotifications(
 
   for (const t of targets) {
     if (allowedRecipients && !allowedRecipients.has(t.did)) continue
-    await db.pool.query(
+    await q.query(
       `INSERT INTO notification (did, author, "recordUri", "recordCid", reason, "reasonSubject", "sortAt")
        VALUES ($1, $2, $3, $4, $5, $6, $7)
        ON CONFLICT (did, "recordUri", reason) DO NOTHING`,

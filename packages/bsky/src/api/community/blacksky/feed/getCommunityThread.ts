@@ -1,7 +1,8 @@
 import { InvalidRequestError, type Server } from '@atproto/xrpc-server'
 import type { AppContext } from '../../../../context.js'
 import { community } from '../../../../lexicons/index.js'
-import { isSpaceRecordUri } from '../space-uri.js'
+import { isCommunityUri } from '../membership-guard.js'
+import { viewableBlackskySpace } from '../tenant-gate.js'
 import { toSpaceThreadBody } from '../views/spaceViews.js'
 import { buildCommunityThread } from './communityThread.js'
 
@@ -10,12 +11,9 @@ export default function (server: Server, ctx: AppContext) {
     auth: ctx.authVerifier.standard,
     handler: async ({ params, auth, req }) => {
       const viewer = auth.credentials.iss
-      // Space records only. A stub post is an ordinary at-uri and is served
-      // by the standard thread endpoint; keeping one path per kind of content
-      // leaves the Blacksky-only feed with exactly the route it already had.
-      if (!isSpaceRecordUri(params.anchor)) {
+      if (!isCommunityUri(params.anchor)) {
         throw new InvalidRequestError(
-          'Anchor is not a permissioned-space record',
+          'Anchor is not a community post',
           'InvalidRequest',
         )
       }
@@ -29,6 +27,7 @@ export default function (server: Server, ctx: AppContext) {
         hydrateCtx,
         params,
         viewer,
+        await viewableBlackskySpace(ctx, viewer),
       )
       return {
         encoding: 'application/json' as const,

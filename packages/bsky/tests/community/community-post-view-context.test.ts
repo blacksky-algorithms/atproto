@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildCommunityPostView } from '../../src/api/community/blacksky/views/communityPostView.js'
 
+const hydrateCtx = { copy: () => ({}) }
+
 vi.mock('../../src/api/community/blacksky/tenant-gate.js', () => ({
   canViewCommunityPost: vi.fn().mockResolvedValue(true),
 }))
@@ -17,11 +19,13 @@ describe(buildCommunityPostView, () => {
         hydrateProfilesBasic: vi.fn().mockResolvedValue({}),
         label: {
           getLabelsForSubjects: vi.fn().mockResolvedValue({
+            get: () => undefined,
             getBySubject: vi.fn().mockReturnValue([]),
           }),
         },
       },
       views: {
+        actorIsNoHosted: () => false,
         profileBasic: vi.fn().mockReturnValue({
           did: 'did:plc:author',
           handle: 'author.test',
@@ -56,12 +60,12 @@ describe(buildCommunityPostView, () => {
 
   it('exposes the space a post lives in', async () => {
     await expect(
-      buildCommunityPostView(ctx, {}, row(tenantSpace)),
+      buildCommunityPostView(ctx, hydrateCtx, row(tenantSpace)),
     ).resolves.toMatchObject({ communitySpace: tenantSpace })
   })
 
   it('does not change the legacy Blacksky post view shape', async () => {
-    const view = await buildCommunityPostView(ctx, {}, row())
+    const view = await buildCommunityPostView(ctx, hydrateCtx, row())
 
     expect(view).not.toHaveProperty('communitySpace')
   })
@@ -69,7 +73,7 @@ describe(buildCommunityPostView, () => {
   it('reports the repost count and the viewer repost of a legacy post', async () => {
     const view = await buildCommunityPostView(
       ctx,
-      {},
+      hydrateCtx,
       row(),
       0,
       'did:plc:viewer',
@@ -94,7 +98,7 @@ describe(buildCommunityPostView, () => {
 
   it('reads no viewer repost without a viewer', async () => {
     ctx.dataplane.getRepostsByActorAndSubjects.mockResolvedValue({ uris: [''] })
-    const view = await buildCommunityPostView(ctx, {}, row())
+    const view = await buildCommunityPostView(ctx, hydrateCtx, row())
 
     expect(view?.repostCount).toBe(3)
     expect(view).not.toHaveProperty('viewer')
@@ -104,7 +108,7 @@ describe(buildCommunityPostView, () => {
   it('leaves a space post without a repost count or viewer repost', async () => {
     const view = await buildCommunityPostView(
       ctx,
-      {},
+      hydrateCtx,
       row(tenantSpace),
       0,
       'did:plc:viewer',

@@ -373,17 +373,21 @@ describe('community post tenant discriminator', () => {
     const subject = 'at://did:plc:alice/community.blacksky.feed.post/root'
     const spaceUri = 'at:space/did:plc:tenant/community.blacksky.feed/private'
     const routes = communityRoutes(db, undefined) as any
-    await routes.projectCommunityRecord({
-      collection: 'app.bsky.feed.like',
-      operation: 'create',
-      uri: `${spaceUri}/did:plc:bob/app.bsky.feed.like/private`,
-      cid: 'bafylike',
-      author: 'did:plc:bob',
-      spaceUri,
-      recordJson: JSON.stringify({
-        subject: { uri: subject, cid: 'bafysubject' },
-        createdAt: new Date().toISOString(),
-      }),
+    await routes.projectCommunityRecords({
+      ops: [
+        {
+          collection: 'app.bsky.feed.like',
+          operation: 'create',
+          uri: `${spaceUri}/did:plc:bob/app.bsky.feed.like/private`,
+          cid: 'bafylike',
+          author: 'did:plc:bob',
+          spaceUri,
+          recordJson: JSON.stringify({
+            subject: { uri: subject, cid: 'bafysubject' },
+            createdAt: new Date().toISOString(),
+          }),
+        },
+      ],
     })
 
     await expect(
@@ -597,32 +601,36 @@ describe('community post tenant discriminator', () => {
     const reply = `${spaceUri}/${bob}/app.bsky.feed.post/reply`
     const routes = communityRoutes(db, undefined) as any
 
-    await routes.projectCommunityRecord({
-      collection: 'app.bsky.feed.post',
-      operation: 'create',
-      uri: reply,
-      cid: 'bafyreply',
-      author: bob,
-      spaceUri,
-      revision: '1',
-      actionUri: '',
-      allowedNotificationDids: [alice],
-      recordJson: JSON.stringify({
-        text: 'reply with mentions',
-        createdAt: new Date().toISOString(),
-        reply: {
-          root: { uri: root, cid: 'bafyroot' },
-          parent: { uri: root, cid: 'bafyroot' },
-        },
-        facets: [
-          {
-            index: { byteStart: 0, byteEnd: 7 },
-            features: [
-              { $type: 'app.bsky.richtext.facet#mention', did: mallory },
+    await routes.projectCommunityRecords({
+      ops: [
+        {
+          collection: 'app.bsky.feed.post',
+          operation: 'create',
+          uri: reply,
+          cid: 'bafyreply',
+          author: bob,
+          spaceUri,
+          revision: '1',
+          actionUri: '',
+          allowedNotificationDids: [alice],
+          recordJson: JSON.stringify({
+            text: 'reply with mentions',
+            createdAt: new Date().toISOString(),
+            reply: {
+              root: { uri: root, cid: 'bafyroot' },
+              parent: { uri: root, cid: 'bafyroot' },
+            },
+            facets: [
+              {
+                index: { byteStart: 0, byteEnd: 7 },
+                features: [
+                  { $type: 'app.bsky.richtext.facet#mention', did: mallory },
+                ],
+              },
             ],
-          },
-        ],
-      }),
+          }),
+        },
+      ],
     })
 
     const notifications = await db.db
@@ -987,17 +995,21 @@ describe('community post tenant discriminator', () => {
 
       const r = routes()
       const moderation = (operation: string, space: string) =>
-        r.projectCommunityRecord({
-          spaceUri: space,
-          author: 'did:plc:alice',
-          uri: actionUri,
-          cid: 'bafytest',
-          revision: '3krev',
-          operation,
-          collection: 'community.blacksky.moderation.action',
-          recordJson: JSON.stringify({ subject: { uri } }),
-          actionUri,
-          allowedNotificationDids: [],
+        r.projectCommunityRecords({
+          ops: [
+            {
+              spaceUri: space,
+              author: 'did:plc:alice',
+              uri: actionUri,
+              cid: 'bafytest',
+              revision: '3krev',
+              operation,
+              collection: 'community.blacksky.moderation.action',
+              recordJson: JSON.stringify({ subject: { uri } }),
+              actionUri,
+              allowedNotificationDids: [],
+            },
+          ],
         })
       const flaggedAt = async () =>
         (

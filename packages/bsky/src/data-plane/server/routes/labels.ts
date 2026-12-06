@@ -2,6 +2,7 @@ import type { ServiceImpl } from '@connectrpc/connect'
 import { type Selectable, sql } from 'kysely'
 import * as ui8 from 'uint8arrays'
 import { noUndefinedVals } from '@atproto/common'
+import { isSpaceAtUriString } from '@atproto/syntax'
 import type { Service } from '../../../proto/bsky_connect.js'
 import type { Database } from '../db/index.js'
 import type { Label } from '../db/tables/label.js'
@@ -24,6 +25,17 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
       )
       .selectAll()
       .execute()
+    const spaceSubjects = subjects.filter((uri) => isSpaceAtUriString(uri))
+    if (spaceSubjects.length) {
+      const spaceLabels = await db.pool.query<LabelRow>(
+        `SELECT src, uri, cid, val, false AS neg, cts, exp, NULL AS sig
+         FROM space_label
+         WHERE uri = ANY($1::text[]) AND src = ANY($2::text[])
+           AND (exp IS NULL OR exp::timestamp > now())`,
+        [spaceSubjects, issuers],
+      )
+      res.push(...spaceLabels.rows)
+    }
 
     const labelsBySubject = new Map<string, LabelRow[]>()
     res.forEach((l) => {

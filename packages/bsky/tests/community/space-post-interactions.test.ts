@@ -61,12 +61,15 @@ const makeCtx = (dataplane: Record<string, unknown>) => ({
   },
   reqLabelers: () => ({ dids: [], redact: new Set<string>() }),
   hydrator: {
-    createContext: async (value: unknown) => value,
+    createContext: async (value: any) => ({ ...value, copy: () => value }),
     hydrateProfiles: vi.fn(async () => ({})),
     hydrateBidirectionalBlocks: vi.fn(async () => new Map()),
     hydrateProfilesBasic: vi.fn(async () => ({})),
     label: {
-      getLabelsForSubjects: vi.fn(async () => ({ getBySubject: () => [] })),
+      getLabelsForSubjects: vi.fn(async () => ({
+        get: () => undefined,
+        getBySubject: () => [],
+      })),
     },
   },
   views: {
@@ -75,6 +78,7 @@ const makeCtx = (dataplane: Record<string, unknown>) => ({
       handle: `${did.split(':').at(-1)}.test`,
     }),
     viewerBlockExists: () => false,
+    actorIsNoHosted: () => false,
     profileBasic: (did: string) => ({
       did,
       handle: `${did.split(':').at(-1)}.test`,

@@ -4,6 +4,8 @@ import { presentCommunityFeedItem } from '../../src/api/community/blacksky/feed/
 import { buildCommunityPostView } from '../../src/api/community/blacksky/views/communityPostView.js'
 import { Views } from '../../src/views/index.js'
 
+const hydrateCtx = { copy: () => ({}) }
+
 vi.mock('../../src/api/community/blacksky/tenant-gate.js', () => ({
   canViewCommunityPost: vi.fn().mockResolvedValue(true),
 }))
@@ -62,11 +64,13 @@ const makeCtx = (rows: Record<string, unknown>[]) => {
       hydrateProfilesBasic: vi.fn().mockResolvedValue({}),
       label: {
         getLabelsForSubjects: vi.fn().mockResolvedValue({
+          get: () => undefined,
           getBySubject: (uri: string) => (uri === POST ? [LABELER_LABEL] : []),
         }),
       },
     },
     views: {
+      actorIsNoHosted: () => false,
       profileBasic: vi.fn().mockReturnValue({
         did: AUTHOR,
         handle: 'author.test',
@@ -102,7 +106,7 @@ describe('community post self-labels', () => {
   })
 
   it('hydrates stored self-labels onto the record and the view', async () => {
-    const view = await buildCommunityPostView(ctx, {}, row())
+    const view = await buildCommunityPostView(ctx, hydrateCtx, row())
 
     expect(view?.record).toMatchObject({
       labels: {
@@ -116,7 +120,7 @@ describe('community post self-labels', () => {
   it('attributes a space record self-label to the author, not the tenant', async () => {
     const view = await buildCommunityPostView(
       ctx,
-      {},
+      hydrateCtx,
       row({
         uri: SPACE_POST,
         spaceUri: 'at:space/did:plc:tenant/community.blacksky.feed/private',
@@ -127,7 +131,11 @@ describe('community post self-labels', () => {
   })
 
   it('leaves an unlabeled post unchanged', async () => {
-    const view = await buildCommunityPostView(ctx, {}, row({ labels: null }))
+    const view = await buildCommunityPostView(
+      ctx,
+      hydrateCtx,
+      row({ labels: null }),
+    )
 
     expect(view?.record).not.toHaveProperty('labels')
     expect(view?.labels).toEqual([LABELER_LABEL])
@@ -144,7 +152,7 @@ describe('community post self-labels', () => {
     })
     ctx = makeCtx([row(), quoter])
 
-    const view = await buildCommunityPostView(ctx, {}, quoter)
+    const view = await buildCommunityPostView(ctx, hydrateCtx, quoter)
 
     expect(view?.embed).toMatchObject({
       record: {
@@ -155,7 +163,7 @@ describe('community post self-labels', () => {
   })
 
   it('carries self-labels through a feed item', async () => {
-    const item = await presentCommunityFeedItem(ctx, {}, row() as any)
+    const item = await presentCommunityFeedItem(ctx, hydrateCtx, row() as any)
 
     expect(item?.post).toMatchObject({
       labels: [LABELER_LABEL, selfLabel(POST)],
@@ -165,7 +173,7 @@ describe('community post self-labels', () => {
   it('carries self-labels through a thread anchor', async () => {
     const res = await buildCommunityThread(
       ctx,
-      { labelers: { dids: [], redact: new Set() } } as any,
+      { labelers: { dids: [], redact: new Set() }, copy: () => ({}) } as any,
       { anchor: POST, above: false, below: 1, branchingFactor: 1 },
       'did:plc:viewer',
     )
@@ -179,7 +187,7 @@ describe('community post self-labels', () => {
   it('carries the repost count and viewer repost through a thread anchor', async () => {
     const res = await buildCommunityThread(
       ctx,
-      { labelers: { dids: [], redact: new Set() } } as any,
+      { labelers: { dids: [], redact: new Set() }, copy: () => ({}) } as any,
       { anchor: POST, above: false, below: 1, branchingFactor: 1 },
       'did:plc:viewer',
     )

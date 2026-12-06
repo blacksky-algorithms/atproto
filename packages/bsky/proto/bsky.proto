@@ -2100,7 +2100,7 @@ service Service {
   rpc GetCommunityFeedByActor(GetCommunityFeedByActorRequest) returns (GetCommunityFeedByActorResponse);
   rpc GetCommunityFeedBySpace(GetCommunityFeedBySpaceRequest) returns (GetCommunityFeedBySpaceResponse);
   rpc SubmitCommunityPost(SubmitCommunityPostRequest) returns (SubmitCommunityPostResponse);
-  rpc ProjectCommunityRecord(ProjectCommunityRecordRequest) returns (ProjectCommunityRecordResponse);
+  rpc ProjectCommunityRecords(ProjectCommunityRecordsRequest) returns (ProjectCommunityRecordsResponse);
   rpc DeleteCommunityPost(DeleteCommunityPostRequest) returns (DeleteCommunityPostResponse);
   rpc CommunityPostExists(CommunityPostExistsRequest) returns (CommunityPostExistsResponse);
   rpc GetCommunityPostReplies(GetCommunityPostRepliesRequest) returns (GetCommunityPostRepliesResponse);
@@ -2384,7 +2384,11 @@ message ProjectCommunityRecordRequest {
   repeated string allowed_notification_dids = 10;
 }
 
-message ProjectCommunityRecordResponse {
+message ProjectCommunityRecordsRequest {
+  repeated ProjectCommunityRecordRequest ops = 1;
+}
+
+message ProjectCommunityRecordsResponse {
   string rejected = 1;
 }
 

@@ -1,8 +1,4 @@
-import {
-  AuthRequiredError,
-  InvalidRequestError,
-  type Server,
-} from '@atproto/xrpc-server'
+import { InvalidRequestError, type Server } from '@atproto/xrpc-server'
 import type { AppContext } from '../../../../context.js'
 import { community } from '../../../../lexicons/index.js'
 
@@ -11,17 +7,8 @@ export default function (server: Server, ctx: AppContext) {
     auth: ctx.authVerifier.standard,
     handler: async ({ input, auth }) => {
       const requesterDid = auth.credentials.iss
-
-      const { isMember } = await ctx.dataplane.checkCommunityMembership({
-        did: requesterDid,
-      })
-      if (!isMember) {
-        throw new AuthRequiredError(
-          'Must be a Blacksky community member',
-          'MembershipRequired',
-        )
-      }
-
+      // Ownership, not membership: a removed member can still delete their
+      // own posts.
       const { uri } = input.body
       const { deleted } = await ctx.dataplane.deleteCommunityPost({
         uri,

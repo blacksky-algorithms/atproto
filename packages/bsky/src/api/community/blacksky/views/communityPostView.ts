@@ -1,4 +1,5 @@
 import type { AppContext } from '../../../../context.js'
+import type { HydrateCtx } from '../../../../hydration/hydrator.js'
 import type { ImageUriBuilder } from '../../../../image/uri.js'
 import { uriToAuthorDid } from '../../../../util/uris.js'
 import { isCommunityUri } from '../membership-guard.js'
@@ -9,10 +10,12 @@ import {
   spaceMediaDeliveryConfig,
 } from '../space-media-presign.js'
 import { signSpaceMedia, spaceMediaExpiry } from '../space-media-signing.js'
-import { spaceOfRecordUri } from '../space-uri.js'
+import {
+  BLACKSKY_LABELER_DID,
+  blackskySpaceLabelerDids,
+  spaceOfRecordUri,
+} from '../space-uri.js'
 import { canViewCommunityPost } from '../tenant-gate.js'
-
-const BLACKSKY_LABELER_DID = 'did:plc:d2mkddsbmnrgr3domzg5qexf'
 
 export function normalizeCidJsonRefs(v: unknown): unknown {
   if (v === null || typeof v !== 'object') return v
@@ -263,6 +266,7 @@ type HelperCtx = {
   }
   views: {
     profileBasic: (...args: any[]) => any
+    actorIsNoHosted: (...args: any[]) => boolean
     selfLabels: (...args: any[]) => any
     imgUriBuilder: ImageUriBuilder
     videoUriBuilder: EmbedUriBuilders['videoUriBuilder']
@@ -313,10 +317,13 @@ export async function buildCommunityPostView(
   ) {
     return undefined
   }
+  // Hydrated with takedowns so a taken-down or deactivated author is seen as
+  // such, not mistaken for one the appview has not indexed (0016 §18.3(a)).
   const profileState = await ctx.hydrator.hydrateProfilesBasic(
     [post.creator],
-    hydrateCtx,
+    (hydrateCtx as HydrateCtx).copy({ includeTakedowns: true }),
   )
+  if (ctx.views.actorIsNoHosted(post.creator, profileState)) return undefined
   const author = ctx.views.profileBasic(post.creator, profileState) ?? {
     did: post.creator,
     handle: 'handle.invalid',
@@ -446,6 +453,7 @@ export async function buildCommunityPostView(
         })
       : Promise.resolve({ uris: [] }),
   ])
+  if (labelMap?.get(post.uri)?.isTakendown) return undefined
   const viewerState: Record<string, unknown> = {}
   if (viewerLikeRes.likeUri) viewerState.like = viewerLikeRes.likeUri
   if (viewerRepostRes.uris?.[0]) viewerState.repost = viewerRepostRes.uris[0]
@@ -557,9 +565,8 @@ function augmentLabelers(labelers: unknown): {
   redact: Set<string>
 } {
   const base = labelers as { dids?: string[]; redact?: Set<string> } | undefined
-  const dids = new Set(base?.dids ?? [])
-  dids.add(BLACKSKY_LABELER_DID)
-  const redact = new Set(base?.redact ?? [])
-  redact.add(BLACKSKY_LABELER_DID)
+  const always = [BLACKSKY_LABELER_DID, ...blackskySpaceLabelerDids()]
+  const dids = new Set([...(base?.dids ?? []), ...always])
+  const redact = new Set([...(base?.redact ?? []), ...always])
   return { dids: [...dids], redact }
 }

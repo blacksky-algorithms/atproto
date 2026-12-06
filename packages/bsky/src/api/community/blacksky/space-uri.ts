@@ -18,3 +18,19 @@ export const spaceOfRecordUri = (uri: unknown): SpaceRefString | null =>
 // or a repo the URI was fetched from.
 export const spaceRecordAuthor = (uri: unknown): DidString | null =>
   isSpaceRecordUri(uri) ? (new AtUri(uri).authorDid ?? null) : null
+
+// Read per call, not at boot: the space is created against a running appview.
+export const blackskySpaceUri = (): SpaceRefString | null => {
+  const uri = process.env.BLACKSKY_SPACE_URI
+  return isSpaceRefString(uri) ? uri : null
+}
+
+export const BLACKSKY_LABELER_DID = 'did:plc:d2mkddsbmnrgr3domzg5qexf'
+
+export const blackskySpaceLabelerDids = (): string[] => {
+  const dids = (process.env.BLACKSKY_SPACE_LABELER_DIDS ?? '')
+    .split(',')
+    .map((did) => did.trim())
+    .filter(Boolean)
+  return dids.length ? dids : [BLACKSKY_LABELER_DID]
+}

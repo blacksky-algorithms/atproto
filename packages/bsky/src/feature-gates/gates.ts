@@ -23,6 +23,7 @@ export enum Gate {
   KnownLikersFeedEnable = 'known_likers:feed:enable',
   AtmosphereScreenEndpointsEnable = 'atmosphere_screen_endpoints:enable',
   AtmosphereExploreArticlesIrisEnable = 'atmosphere_explore:articles:iris:enable',
+  BlackskyOnlyMigration = 'blacksky_only_migration',
 
   // temp
   AATest = 'aa-test-appview',

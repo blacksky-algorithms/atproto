@@ -1,4 +1,4 @@
-import { AtUri } from '@atproto/syntax'
+import { AtUri, isPublicAtUriString } from '@atproto/syntax'
 import {
   AuthRequiredError,
   InvalidRequestError,
@@ -22,9 +22,20 @@ const PROJECTOR_ISSUERS = () =>
       .filter(Boolean),
   )
 
+const LEGACY_POST_COLLECTION = 'community.blacksky.feed.post'
+
+// A space post may reply to or quote a legacy stub post, whose author is the
+// at-uri host rather than a segment of a space URI.
+const recordAuthor = (uri: unknown): string | null => {
+  if (isSpaceRecordUri(uri)) return spaceRecordAuthor(uri)
+  if (!isPublicAtUriString(uri)) return null
+  const parsed = new AtUri(uri)
+  return parsed.collection === LEGACY_POST_COLLECTION ? parsed.host : null
+}
+
 const notificationCandidates = (record: Record<string, any>) => {
   const dids = new Set<string>()
-  const parentAuthor = spaceRecordAuthor(record.reply?.parent?.uri)
+  const parentAuthor = recordAuthor(record.reply?.parent?.uri)
   if (parentAuthor) dids.add(parentAuthor)
   for (const facet of Array.isArray(record.facets) ? record.facets : []) {
     for (const feature of Array.isArray(facet?.features)
@@ -44,9 +55,83 @@ const notificationCandidates = (record: Record<string, any>) => {
       : record.embed?.$type === 'app.bsky.embed.recordWithMedia'
         ? record.embed.record?.record?.uri
         : undefined
-  const quotedAuthor = spaceRecordAuthor(quoted)
+  const quotedAuthor = recordAuthor(quoted)
   if (quotedAuthor) dids.add(quotedAuthor)
   return dids
+}
+
+type ProjectionOp =
+  community.blacksky.space.projectRecords.$InputBody['ops'][number]
+
+const admitOp = async (ctx: AppContext, op: ProjectionOp) => {
+  const record = isSpaceRecordUri(op.uri) ? new AtUri(op.uri) : null
+  if (
+    !record ||
+    spaceOfRecordUri(op.uri) !== op.space ||
+    record.authorDid !== op.author ||
+    record.collection !== op.collection
+  ) {
+    throw new InvalidRequestError(
+      'projection does not name a record in its asserted space',
+      'InvalidProjection',
+    )
+  }
+  // A removed member keeps the right to delete their own posts.
+  if (
+    op.collection === 'app.bsky.feed.post' &&
+    op.operation !== 'delete' &&
+    !(await canContributeToSpace(ctx, op.space, op.author))
+  ) {
+    throw new AuthRequiredError(
+      'author is not admitted to this space',
+      'NotAuthorized',
+    )
+  }
+  const projected = op.record
+  return {
+    spaceUri: op.space,
+    author: op.author,
+    uri: op.uri,
+    cid: op.cid ?? '',
+    revision: op.revision,
+    operation: op.operation,
+    collection: op.collection,
+    recordJson: projected ? JSON.stringify(projected) : '',
+    actionUri: op.actionUri ?? '',
+    allowedNotificationDids:
+      op.operation === 'create' && projected
+        ? await allowedNotificationDids(ctx, op, projected)
+        : [],
+  }
+}
+
+const allowedNotificationDids = async (
+  ctx: AppContext,
+  op: ProjectionOp,
+  projected: Record<string, any>,
+) => {
+  const candidates = notificationCandidates(projected)
+  candidates.delete(op.author)
+  const allowed: string[] = []
+  for (const did of candidates) {
+    let canView: boolean
+    try {
+      canView = await canViewCommunityPost(
+        ctx,
+        { uri: op.uri, spaceUri: op.space },
+        did,
+        { retryUnavailable: true },
+      )
+    } catch (err) {
+      throw new UpstreamFailureError(
+        'notification gate unavailable',
+        'UpstreamFailure',
+        { cause: err },
+      )
+    }
+    if (canView) allowed.push(did)
+  }
+  return allowed
 }
 
 type ProjectRecordsContext = {
@@ -65,69 +150,13 @@ export const projectRecordsHandler =
       )
     }
 
+    const ops: Awaited<ReturnType<typeof admitOp>>[] = []
     for (const op of input.body.ops) {
-      const record = isSpaceRecordUri(op.uri) ? new AtUri(op.uri) : null
-      if (
-        !record ||
-        spaceOfRecordUri(op.uri) !== op.space ||
-        record.authorDid !== op.author ||
-        record.collection !== op.collection
-      ) {
-        throw new InvalidRequestError(
-          'projection does not name a record in its asserted space',
-          'InvalidProjection',
-        )
-      }
-      if (
-        op.collection === 'app.bsky.feed.post' &&
-        !(await canContributeToSpace(ctx, op.space, op.author))
-      ) {
-        throw new AuthRequiredError(
-          'author is not admitted to this space',
-          'NotAuthorized',
-        )
-      }
-      const projected = op.record
-      const allowedNotificationDids: string[] = []
-      if (op.operation === 'create' && projected) {
-        const candidates = notificationCandidates(projected)
-        candidates.delete(op.author)
-        for (const did of candidates) {
-          let allowed: boolean
-          try {
-            allowed = await canViewCommunityPost(
-              ctx,
-              { uri: op.uri, spaceUri: op.space },
-              did,
-              { retryUnavailable: true },
-            )
-          } catch (err) {
-            throw new UpstreamFailureError(
-              'notification gate unavailable',
-              'UpstreamFailure',
-              { cause: err },
-            )
-          }
-          if (allowed) {
-            allowedNotificationDids.push(did)
-          }
-        }
-      }
-      const result = await ctx.dataplane.projectCommunityRecord({
-        spaceUri: op.space,
-        author: op.author,
-        uri: op.uri,
-        cid: op.cid ?? '',
-        revision: op.revision,
-        operation: op.operation,
-        collection: op.collection,
-        recordJson: projected ? JSON.stringify(projected) : '',
-        actionUri: op.actionUri ?? '',
-        allowedNotificationDids,
-      })
-      if (result.rejected) {
-        throw new InvalidRequestError(result.rejected, 'InvalidProjection')
-      }
+      ops.push(await admitOp(ctx, op))
+    }
+    const { rejected } = await ctx.dataplane.projectCommunityRecords({ ops })
+    if (rejected) {
+      throw new InvalidRequestError(rejected, 'InvalidProjection')
     }
     return { encoding: 'application/json' as const, body: {} }
   }

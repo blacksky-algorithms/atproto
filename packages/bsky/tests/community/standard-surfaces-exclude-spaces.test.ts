@@ -51,12 +51,13 @@ describe('standard surfaces exclude space rows', () => {
     expect(feeds).toContain('AND cp.space_uri IS NULL')
   })
 
-  it('the by-actor community list stays null-space only', () => {
-    expect(community).toContain('WHERE creator = $1 AND space_uri IS NULL')
-  })
-
-  it('the legacy community timeline stays null-space only', () => {
-    expect(community).toContain('WHERE space_uri IS NULL')
+  it('the community timeline and by-actor list widen only to the Blacksky space', () => {
+    expect(community).toContain(
+      'WHERE creator = $1 AND ${blackskyTierClause(null, params)}',
+    )
+    expect(community).toContain(
+      'WHERE ${blackskyTierClause(null, params)} AND ${UNFLAGGED}',
+    )
   })
 
   it('only the private list reads a space in bulk, and only one named space', () => {

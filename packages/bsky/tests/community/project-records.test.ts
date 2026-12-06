@@ -59,7 +59,7 @@ describe('space projection ingress', () => {
       cfg: { serverDid: 'did:web:api.blacksky.community' },
       signingKey: keypair,
       dataplane: {
-        projectCommunityRecord: vi.fn().mockResolvedValue({ rejected: '' }),
+        projectCommunityRecords: vi.fn().mockResolvedValue({ rejected: '' }),
         checkCommunityMembership: vi.fn(),
       },
       idResolver: {
@@ -116,7 +116,7 @@ describe('space projection ingress', () => {
     await expect(
       project([op()], 'did:web:intruder.example.com'),
     ).rejects.toThrow('untrusted projection issuer')
-    expect(ctx.dataplane.projectCommunityRecord).not.toHaveBeenCalled()
+    expect(ctx.dataplane.projectCommunityRecords).not.toHaveBeenCalled()
   })
 
   it.each([
@@ -139,7 +139,7 @@ describe('space projection ingress', () => {
     await expect(project([forged])).rejects.toThrow(
       'projection does not name a record in its asserted space',
     )
-    expect(ctx.dataplane.projectCommunityRecord).not.toHaveBeenCalled()
+    expect(ctx.dataplane.projectCommunityRecords).not.toHaveBeenCalled()
   })
 
   it('refuses a post whose author is not admitted to the space', async () => {
@@ -147,13 +147,13 @@ describe('space projection ingress', () => {
     await expect(project([op()])).rejects.toThrow(
       'author is not admitted to this space',
     )
-    expect(ctx.dataplane.projectCommunityRecord).not.toHaveBeenCalled()
+    expect(ctx.dataplane.projectCommunityRecords).not.toHaveBeenCalled()
   })
 
   it('surfaces an admission outage as an error, not a drop', async () => {
     stubNetwork({ contribute: () => new Response('', { status: 503 }) })
     await expect(project([op()])).rejects.toThrow('access check unavailable')
-    expect(ctx.dataplane.projectCommunityRecord).not.toHaveBeenCalled()
+    expect(ctx.dataplane.projectCommunityRecords).not.toHaveBeenCalled()
   })
 
   it('surfaces a notification-gate outage as retryable instead of materializing without notifying', async () => {
@@ -175,7 +175,7 @@ describe('space projection ingress', () => {
     await expect(project([mention])).rejects.toThrow(
       'notification gate unavailable',
     )
-    expect(ctx.dataplane.projectCommunityRecord).not.toHaveBeenCalled()
+    expect(ctx.dataplane.projectCommunityRecords).not.toHaveBeenCalled()
   })
 
   it('materializes a blob-bearing embed intact', async () => {
@@ -202,9 +202,9 @@ describe('space projection ingress', () => {
       },
     })
     await expect(project([image])).resolves.toBeTruthy()
-    expect(ctx.dataplane.projectCommunityRecord).toHaveBeenCalledOnce()
+    expect(ctx.dataplane.projectCommunityRecords).toHaveBeenCalledOnce()
     const stored = JSON.parse(
-      ctx.dataplane.projectCommunityRecord.mock.calls[0][0].recordJson,
+      ctx.dataplane.projectCommunityRecords.mock.calls[0][0].ops[0].recordJson,
     )
     expect(stored.text).toBe('with media')
     expect(stored.embed.$type).toBe('app.bsky.embed.images')
@@ -243,7 +243,7 @@ describe('space projection ingress', () => {
       },
     })
     await expect(project([quote])).resolves.toBeTruthy()
-    const call = ctx.dataplane.projectCommunityRecord.mock.calls[0][0]
+    const call = ctx.dataplane.projectCommunityRecords.mock.calls[0][0].ops[0]
     const stored = JSON.parse(call.recordJson)
     expect(stored.embed.$type).toBe('app.bsky.embed.recordWithMedia')
     expect(stored.embed.record.record.uri).toBe(quotedUri)
@@ -252,10 +252,63 @@ describe('space projection ingress', () => {
     expect(call.allowedNotificationDids).toEqual([mentioned])
   })
 
+  it('projects a removed member deleting their own post', async () => {
+    const fetchMock = stubNetwork({
+      contribute: () => json({ allowed: false }),
+    })
+    await expect(
+      project([op({ operation: 'delete', record: undefined, cid: undefined })]),
+    ).resolves.toBeTruthy()
+    expect(fetchMock).not.toHaveBeenCalled()
+    const [deleted] = ctx.dataplane.projectCommunityRecords.mock.calls[0][0].ops
+    expect(deleted).toMatchObject({ operation: 'delete', uri: postUri })
+  })
+
+  it('sends nothing when any op in the batch is not admitted', async () => {
+    stubNetwork({ contribute: () => json({ allowed: false }) })
+    const like = op({
+      collection: 'app.bsky.feed.like',
+      uri: `${spaceUri}/${author}/app.bsky.feed.like/3klike`,
+      record: { subject: { uri: postUri, cid: 'bafyreiaaaa' } },
+    })
+    await expect(project([like, op()])).rejects.toThrow(
+      'author is not admitted to this space',
+    )
+    expect(ctx.dataplane.projectCommunityRecords).not.toHaveBeenCalled()
+  })
+
+  it('notifies the author of a legacy post a space post replies to or quotes', async () => {
+    stubNetwork({})
+    const stub = `at://${mentioned}/community.blacksky.feed.post/3kstub`
+    const quotedStub = 'at://did:plc:carol/community.blacksky.feed.post/3kq'
+    await project([
+      op({
+        record: {
+          $type: 'app.bsky.feed.post',
+          text: 'replying into a legacy thread',
+          createdAt: '2026-08-17T00:00:00Z',
+          reply: {
+            root: { uri: stub, cid: 'bafyreistub' },
+            parent: { uri: stub, cid: 'bafyreistub' },
+          },
+          embed: {
+            $type: 'app.bsky.embed.record',
+            record: { uri: quotedStub, cid: 'bafyreiquoted' },
+          },
+        },
+      }),
+    ])
+    const [projected] =
+      ctx.dataplane.projectCommunityRecords.mock.calls[0][0].ops
+    expect(projected.allowedNotificationDids.sort()).toEqual(
+      [mentioned, 'did:plc:carol'].sort(),
+    )
+  })
+
   it('leaves a blob-free record untouched and projects it', async () => {
     stubNetwork({})
     await expect(project([op()])).resolves.toBeTruthy()
-    const call = ctx.dataplane.projectCommunityRecord.mock.calls[0][0]
+    const call = ctx.dataplane.projectCommunityRecords.mock.calls[0][0].ops[0]
     expect(JSON.parse(call.recordJson)).toMatchObject({
       text: 'a projected post',
     })

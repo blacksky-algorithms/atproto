@@ -120,16 +120,22 @@ const makeCtx = (posts: any[], space = SPACE) => ({
   },
   reqLabelers: () => ({ dids: [], redact: new Set<string>() }),
   hydrator: {
-    createContext: async (v: any) => v,
+    createContext: async (v: any) => ({ ...v, copy: () => v }),
     feed: {
       getFeedGens: vi.fn(
         async () => new Map([[FEED, { record: { did: MANAGING_APP_DID } }]]),
       ),
     },
     hydrateProfilesBasic: async () => ({}),
-    label: { getLabelsForSubjects: async () => ({ getBySubject: () => [] }) },
+    label: {
+      getLabelsForSubjects: async () => ({
+        get: () => undefined,
+        getBySubject: () => [],
+      }),
+    },
   },
   views: {
+    actorIsNoHosted: () => false,
     profileBasic: () => ({ did: 'did:plc:alice', handle: 'alice.test' }),
     selfLabels: () => [],
     imgUriBuilder: { getPresetUri: () => '' },

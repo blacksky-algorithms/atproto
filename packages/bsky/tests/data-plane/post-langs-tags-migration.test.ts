@@ -4,6 +4,8 @@ import { TestNetwork } from '@atproto/dev-env'
 import type { Database } from '../../src/data-plane/server/db/index.js'
 import { up } from '../../src/data-plane/server/db/migrations/20261116T120000000Z-post-langs-tags-array.js'
 
+const MIGRATION = '_20261116T120000000Z'
+
 describe('post langs and tags migration', () => {
   const converted = {
     uri: 'at://a',
@@ -14,8 +16,11 @@ describe('post langs and tags migration', () => {
   let db: Database
 
   beforeAll(async () => {
+    // Pinned to the migration under test: rolling back later migrations would
+    // drop their tables while other files' migrators introspect every schema.
     network = await TestNetwork.create({
       dbPostgresSchema: 'bsky_post_langs_tags_migration',
+      bsky: { migration: MIGRATION },
     })
     db = network.bsky.db
     await network.bsky.sub.stop()
@@ -64,7 +69,7 @@ describe('post langs and tags migration', () => {
     await insert('at://b', null, '[]')
     await insert('at://c', '"not-an-array"', null)
 
-    await db.migrateToLatestOrThrow()
+    await db.migrateToOrThrow(MIGRATION)
     expect(await columnTypes()).toEqual([
       { column: 'langs', type: '_varchar' },
       { column: 'tags', type: '_varchar' },
@@ -85,7 +90,7 @@ describe('post langs and tags migration', () => {
       { column: 'tags', type: 'jsonb' },
     ])
     expect((await postRows())[0]).toEqual(converted)
-    await db.migrateToLatestOrThrow()
+    await db.migrateToOrThrow(MIGRATION)
     expect((await postRows())[0]).toEqual(converted)
   })
 

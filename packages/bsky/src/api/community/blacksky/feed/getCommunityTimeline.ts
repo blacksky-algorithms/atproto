@@ -3,6 +3,7 @@ import type { AppContext } from '../../../../context.js'
 import { community } from '../../../../lexicons/index.js'
 import { communityPostsEnabled } from '../membership-guard.js'
 import { isSpaceRecordUri } from '../space-uri.js'
+import { viewableBlackskySpace } from '../tenant-gate.js'
 import {
   buildCommunityPostView,
   isBlockedForViewer,
@@ -42,6 +43,7 @@ export default function (server: Server, ctx: AppContext) {
         viewer: requesterDid,
       })
       const helperCtx = ctx
+      const preAuthorized = await viewableBlackskySpace(ctx, requesterDid)
       const hydratedPosts = await Promise.all(
         res.posts.map((post) =>
           buildCommunityPostView(
@@ -50,6 +52,8 @@ export default function (server: Server, ctx: AppContext) {
             post as any,
             0,
             requesterDid,
+            undefined,
+            preAuthorized,
           ),
         ),
       )
@@ -57,7 +61,7 @@ export default function (server: Server, ctx: AppContext) {
         await Promise.all(
           res.posts.map(async (row: any, i: number) => {
             const post = hydratedPosts[i]
-            if (isBlockedForViewer(post) || isMutedForViewer(post)) {
+            if (!post || isBlockedForViewer(post) || isMutedForViewer(post)) {
               return null
             }
             const reply = await buildReplyContext(
@@ -65,6 +69,7 @@ export default function (server: Server, ctx: AppContext) {
               hydrateCtx,
               row,
               requesterDid,
+              preAuthorized,
             )
             const item = reply ? { post, reply } : { post }
             // The timeline serves legacy community posts and space posts side

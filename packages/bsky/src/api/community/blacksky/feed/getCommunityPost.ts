@@ -41,6 +41,9 @@ export default function (server: Server, ctx: AppContext) {
         undefined,
         new Set(allowedSpaceUris),
       )
+      if (!post) {
+        throw new InvalidRequestError('Post not found', 'PostNotFound')
+      }
       return {
         encoding: 'application/json' as const,
         body: { post: toSpacePostView(post) } as any,

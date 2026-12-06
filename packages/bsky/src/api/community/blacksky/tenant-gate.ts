@@ -2,7 +2,7 @@ import { AtUri, isSpaceRefString } from '@atproto/syntax'
 import { createServiceJwt } from '@atproto/xrpc-server'
 import type { AppContext } from '../../../context.js'
 import { community } from '../../../lexicons/index.js'
-import { spaceOfRecordUri } from './space-uri.js'
+import { blackskySpaceUri, spaceOfRecordUri } from './space-uri.js'
 
 /**
  * Our own space-keyed access question. The spec's
@@ -298,6 +298,20 @@ export const canViewSpace = async (
   } catch {
     return false
   }
+}
+
+/**
+ * The Blacksky space, when this viewer may read it: Blacksky reads mix its
+ * posts with legacy ones, so it is decided once per request, not per row.
+ */
+export const viewableBlackskySpace = async (
+  ctx: AppContext,
+  viewer: string | null | undefined,
+): Promise<Set<string>> => {
+  const space = blackskySpaceUri()
+  return space && (await canViewSpace(ctx, space, viewer))
+    ? new Set([space])
+    : new Set()
 }
 
 export const canContributeToSpace = async (

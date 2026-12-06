@@ -37,10 +37,12 @@ export async function buildCommunityThread(
   hydrateCtx: HydrateCtx,
   params: CommunityThreadParams,
   viewer: string | null,
+  mixedSpaces: ReadonlySet<string> = new Set(),
 ): Promise<CommunityThreadResponse> {
-  const allowedSpaceUris = await assertCommunityMembershipForUris(ctx, viewer, [
+  const anchorSpaces = await assertCommunityMembershipForUris(ctx, viewer, [
     params.anchor,
   ])
+  const allowedSpaceUris = [...new Set([...anchorSpaces, ...mixedSpaces])]
   const { post } = await ctx.dataplane.getCommunityPost({
     uri: params.anchor as AtUriString,
     allowedSpaceUris,
