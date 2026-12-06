@@ -372,6 +372,7 @@
     "community.blacksky.feed.threadgate",
     "community.blacksky.moderation.action",
     "community.blacksky.moderation.applyLabel",
+    "community.blacksky.moderation.createSpaceReport",
     "community.blacksky.moderation.getMyLabels",
     "community.blacksky.moderation.getMyPermissions",
     "community.blacksky.moderation.removeLabel",
@@ -1926,7 +1927,11 @@
     },
     "community.blacksky.moderation.applyLabel": {
       "uri": "file://../../lexicons/community/blacksky/moderation/applyLabel.json",
-      "cid": "bafyreihy6qwolzrihkl5z3lninof6zznwxcy4vbfhjijl3yjo5sxnikzmi"
+      "cid": "bafyreifctu36m73yfa3g5ee5z5cu2ddwjuijxqbawysj6q5xqsnanxoeq4"
+    },
+    "community.blacksky.moderation.createSpaceReport": {
+      "uri": "file://../../lexicons/community/blacksky/moderation/createSpaceReport.json",
+      "cid": "bafyreicnuhh2mi2qqbhc6fbb7i6llx252qmztgxalvg7qrt4g3rrhyzfai"
     },
     "community.blacksky.moderation.getMyLabels": {
       "uri": "file://../../lexicons/community/blacksky/moderation/getMyLabels.json",

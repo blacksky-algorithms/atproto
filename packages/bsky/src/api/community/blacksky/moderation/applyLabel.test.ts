@@ -114,7 +114,7 @@ describe('applyLabel', () => {
     expect(ctx.dataplane.recordPeerModLabel).not.toHaveBeenCalled()
   })
 
-  it('rejects a permissioned-space record', async () => {
+  it('rejects a space record outside the Blacksky space', async () => {
     const bodies = mockOzone()
     const ctx = makeCtx({ bskyCid: CID })
 
@@ -124,7 +124,7 @@ describe('applyLabel', () => {
         subjectCid: CID,
         val: 'spam',
       }),
-    ).rejects.toThrow('Permissioned-space records cannot be label subjects')
+    ).rejects.toThrow('Subject must be a post in the Blacksky space')
     expect(ctx.dataplane.getPostRecords).not.toHaveBeenCalled()
     expect(bodies).toHaveLength(0)
   })

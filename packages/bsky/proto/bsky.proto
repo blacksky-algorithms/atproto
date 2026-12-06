@@ -2509,6 +2509,7 @@ message GetPeerModLabelsForSubjectRequest {
 message PeerModLabel {
   string val = 1;
   string subject_cid = 2;
+  string ozone_event_id = 3;
 }
 
 message GetPeerModLabelsForSubjectResponse {

@@ -1,3 +1,4 @@
+import type { SpaceAtUriString } from '@atproto/syntax'
 import {
   AuthRequiredError,
   InvalidRequestError,
@@ -12,7 +13,34 @@ import {
   emitReportEvent,
   hasPeerModBadge,
 } from '../../../../peer-mod.js'
+import { isSpaceRecordUri } from '../space-uri.js'
+import { writeSpaceLabel } from './acorn-auth.js'
 import { assertLabelSubjectExists } from './label-subject.js'
+
+// Space labels never go to Ozone: its label stream is public (0016 §13.9).
+const applySpaceLabel = async (
+  ctx: AppContext,
+  callerDid: string,
+  label: {
+    subjectUri: SpaceAtUriString
+    subjectCid: string
+    val: string
+    reason?: string
+  },
+) => {
+  const rkey = await writeSpaceLabel({ ...label, actorDid: callerDid })
+  await ctx.dataplane.recordPeerModLabel({
+    subjectUri: label.subjectUri,
+    subjectCid: label.subjectCid,
+    val: label.val,
+    peerModDid: callerDid,
+    ozoneEventId: rkey,
+  })
+  return {
+    encoding: 'application/json' as const,
+    body: { val: label.val, subjectUri: label.subjectUri },
+  }
+}
 
 export default function (server: Server, ctx: AppContext) {
   server.add(community.blacksky.moderation.applyLabel, {
@@ -28,6 +56,10 @@ export default function (server: Server, ctx: AppContext) {
 
       const { subjectUri, subjectCid, val, reason } = input.body
       await assertLabelSubjectExists(ctx.dataplane, subjectUri)
+
+      if (isSpaceRecordUri(subjectUri)) {
+        return applySpaceLabel(ctx, callerDid, { ...input.body, subjectUri })
+      }
 
       // Ozone first, DB second — a failed Ozone call leaves no orphan row.
       let ozoneEventId = ''

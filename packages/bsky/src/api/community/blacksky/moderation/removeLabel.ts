@@ -1,3 +1,4 @@
+import type { SpaceAtUriString } from '@atproto/syntax'
 import {
   AuthRequiredError,
   InvalidRequestError,
@@ -10,6 +11,31 @@ import {
   emitLabelEvent,
   hasPeerModBadge,
 } from '../../../../peer-mod.js'
+import { isSpaceRecordUri } from '../space-uri.js'
+import { deleteSpaceLabel } from './acorn-auth.js'
+
+const removeSpaceLabel = async (
+  ctx: AppContext,
+  callerDid: string,
+  label: {
+    subjectUri: SpaceAtUriString
+    rkey: string
+    val: string
+    reason?: string
+  },
+) => {
+  await deleteSpaceLabel({ ...label, actorDid: callerDid })
+  await ctx.dataplane.negatePeerModLabel({
+    subjectUri: label.subjectUri,
+    val: label.val,
+    peerModDid: callerDid,
+    ozoneEventId: label.rkey,
+  })
+  return {
+    encoding: 'application/json' as const,
+    body: { val: label.val, subjectUri: label.subjectUri },
+  }
+}
 
 export default function (server: Server, ctx: AppContext) {
   server.add(community.blacksky.moderation.removeLabel, {
@@ -37,6 +63,16 @@ export default function (server: Server, ctx: AppContext) {
         )
       }
       const subjectCid = owned.subjectCid
+
+      if (isSpaceRecordUri(subjectUri)) {
+        const rkey = owned.ozoneEventId
+        return removeSpaceLabel(ctx, callerDid, {
+          subjectUri,
+          rkey,
+          val,
+          reason,
+        })
+      }
 
       let ozoneEventId = ''
       try {

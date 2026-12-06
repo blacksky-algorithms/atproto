@@ -39,8 +39,12 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
   },
 
   async getPeerModLabelsForSubject(req) {
-    const res = await db.pool.query<{ val: string; subjectCid: string }>(
-      `SELECT "val", "subjectCid" FROM peer_mod_label
+    const res = await db.pool.query<{
+      val: string
+      subjectCid: string
+      ozoneEventId: string
+    }>(
+      `SELECT "val", "subjectCid", "ozoneEventId" FROM peer_mod_label
        WHERE "subjectUri" = $1
          AND "peerModDid" = $2
          AND "negatedAt" IS NULL`,
@@ -48,7 +52,11 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
     )
     return {
       vals: res.rows.map((r) => r.val),
-      labels: res.rows.map((r) => ({ val: r.val, subjectCid: r.subjectCid })),
+      labels: res.rows.map((r) => ({
+        val: r.val,
+        subjectCid: r.subjectCid,
+        ozoneEventId: r.ozoneEventId,
+      })),
     }
   },
 })

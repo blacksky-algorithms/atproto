@@ -122,6 +122,7 @@ import getSpacePostQuotes from './community/blacksky/feed/getSpacePostQuotes.js'
 import setThreadMute from './community/blacksky/feed/setThreadMute.js'
 import submitCommunityPost from './community/blacksky/feed/submitPost.js'
 import applyPeerModLabel from './community/blacksky/moderation/applyLabel.js'
+import createSpaceReport from './community/blacksky/moderation/createSpaceReport.js'
 import getMyPeerModLabels from './community/blacksky/moderation/getMyLabels.js'
 import getMyPeerModPermissions from './community/blacksky/moderation/getMyPermissions.js'
 import removePeerModLabel from './community/blacksky/moderation/removeLabel.js'
@@ -263,6 +264,7 @@ export default function (server: Server, ctx: AppContext) {
   submitCommunityPost(server, ctx)
   applyPeerModLabel(server, ctx)
   removePeerModLabel(server, ctx)
+  createSpaceReport(server, ctx)
   getMyPeerModLabels(server, ctx)
   getMyPeerModPermissions(server, ctx)
   grantBadge(server, ctx)

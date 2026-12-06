@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   assertLabelSubjectExists,
   assertPeerModLabelSubject,
@@ -6,20 +6,50 @@ import {
 
 const COMMUNITY_POST = 'at://did:plc:alice/community.blacksky.feed.post/3kpost'
 const BSKY_POST = 'at://did:plc:alice/app.bsky.feed.post/3kpost'
-const SPACE_POST =
-  'at:space/did:plc:tenant/community.blacksky.feed/private/did:plc:alice/app.bsky.feed.post/3kpost'
+const SPACE = 'at:space/did:plc:tenant/community.blacksky.feed/private'
+const SPACE_POST = `${SPACE}/did:plc:alice/app.bsky.feed.post/3kpost`
 
 describe(assertPeerModLabelSubject, () => {
-  it('refuses permissioned-space subjects', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it('accepts a post in the Blacksky space', () => {
+    vi.stubEnv('BLACKSKY_SPACE_URI', SPACE)
+    expect(() => assertPeerModLabelSubject(SPACE_POST)).not.toThrow()
+  })
+
+  it('refuses space posts when no Blacksky space is configured', () => {
     expect(() => assertPeerModLabelSubject(SPACE_POST)).toThrow(
-      'Permissioned-space records cannot be label subjects',
+      'Subject must be a post in the Blacksky space',
     )
   })
 
-  it('refuses a malformed space uri with the same request error', () => {
+  it('refuses non-post records in the Blacksky space', () => {
+    vi.stubEnv('BLACKSKY_SPACE_URI', SPACE)
+    expect(() =>
+      assertPeerModLabelSubject(
+        `${SPACE}/did:plc:alice/app.bsky.feed.like/3klike`,
+      ),
+    ).toThrow('Subject must be a post in the Blacksky space')
+  })
+
+  it('refuses a bare space or malformed space uri', () => {
+    vi.stubEnv('BLACKSKY_SPACE_URI', SPACE)
+    expect(() => assertPeerModLabelSubject(SPACE)).toThrow(
+      'Subject must be a space record, not a space',
+    )
     expect(() =>
       assertPeerModLabelSubject('at:space/notadid/community.blacksky.feed/x'),
-    ).toThrow('Permissioned-space records cannot be label subjects')
+    ).toThrow('Subject must be a space record, not a space')
+  })
+
+  it('refuses a retired at:// space uri', () => {
+    expect(() =>
+      assertPeerModLabelSubject(
+        'at://did:plc:tenant/space/community.blacksky.feed/private',
+      ),
+    ).toThrow('Subject must be a community or app.bsky post')
   })
 
   it('accepts a legacy community-post subject', () => {
@@ -69,6 +99,20 @@ describe(assertLabelSubjectExists, () => {
     await expect(
       assertLabelSubjectExists(dataplane({}), BSKY_POST),
     ).rejects.toThrow('Subject post not found')
+  })
+
+  it('resolves a Blacksky space post within its own space', async () => {
+    vi.stubEnv('BLACKSKY_SPACE_URI', SPACE)
+    const dp = dataplane({ communityPost: { cid: 'bafy' } })
+
+    await expect(
+      assertLabelSubjectExists(dp, SPACE_POST),
+    ).resolves.toBeUndefined()
+    expect(dp.getCommunityPost).toHaveBeenCalledWith({
+      uri: SPACE_POST,
+      allowedSpaceUris: [SPACE],
+    })
+    vi.unstubAllEnvs()
   })
 
   it('rejects a missing community post', async () => {
