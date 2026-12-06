@@ -338,6 +338,18 @@ describe('Blacksky Only migration foundation', () => {
       expect(await read()).toHaveLength(0)
     })
 
+    it('rejects an allowlisted label with a malformed expiry', async () => {
+      const post = spaceRecordUri(bob, 'expiring')
+      await project(postOp(bob, 'expiring'))
+      await expect(
+        project(
+          labelOp(LABELER, 'badexp', { uri: post, val: 'spam', exp: 'soon' }),
+        ),
+      ).resolves.toEqual({ rejected: 'InvalidRecord' })
+      const { rowCount } = await db.pool.query('SELECT 1 FROM space_label')
+      expect(rowCount).toBe(0)
+    })
+
     it('ignores a label forged by a member', async () => {
       const post = spaceRecordUri(bob, 'target')
       await project(postOp(bob, 'target'))
@@ -403,6 +415,29 @@ describe('Blacksky Only migration foundation', () => {
       await expect(view(post)).resolves.toBeDefined()
       await project(labelOp(LABELER, 'td', { uri: post, val: '!takedown' }))
       await expect(view(post)).resolves.toBeUndefined()
+    })
+
+    it('hides posts of an author carrying a !takedown account label the request did not ask for', async () => {
+      const legacy = await insertLegacy(dan, 'labeled')
+      const space = spaceRecordUri(dan, 'labeledspace')
+      await project(postOp(dan, 'labeledspace'))
+      await expect(view(legacy)).resolves.toBeDefined()
+      await expect(view(space)).resolves.toBeDefined()
+
+      await db.pool.query(
+        `INSERT INTO label (src, uri, cid, val, neg, cts)
+         VALUES ($1, $2, '', '!takedown', false, $3)`,
+        [LABELER, dan, new Date().toISOString()],
+      )
+      try {
+        await expect(view(legacy)).resolves.toBeUndefined()
+        await expect(view(space)).resolves.toBeUndefined()
+      } finally {
+        await db.pool.query('DELETE FROM label WHERE src = $1 AND uri = $2', [
+          LABELER,
+          dan,
+        ])
+      }
     })
 
     it.each([

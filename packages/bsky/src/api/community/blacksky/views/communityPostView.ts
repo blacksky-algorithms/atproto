@@ -239,8 +239,10 @@ export function isMutedForViewer(
 }
 
 // Stored comma-joined, or as a Postgres array literal on older rows.
-const listField = (value?: string) =>
-  value ? value.replace(/[{}]/g, '').split(',').filter(Boolean) : undefined
+const listField = (value?: string) => {
+  const parts = value?.replace(/[{}]/g, '').split(',').filter(Boolean) ?? []
+  return parts.length ? parts : undefined
+}
 
 type CommunityPostRow = {
   uri: string
@@ -322,11 +324,18 @@ export async function buildCommunityPostView(
   ) {
     return undefined
   }
-  // Hydrated with takedowns so a taken-down or deactivated author is seen as
-  // such, not mistaken for one the appview has not indexed (0016 §18.3(a)).
+  const labelers = augmentLabelers(
+    (hydrateCtx as { labelers?: unknown })?.labelers,
+  )
+  // Hydrated with takedowns and the Blacksky labelers so a taken-down,
+  // labeled-down or deactivated author is seen as such, not mistaken for one
+  // the appview has not indexed (0016 §18.3(a)).
   const profileState = await ctx.hydrator.hydrateProfilesBasic(
     [post.creator],
-    (hydrateCtx as HydrateCtx).copy({ includeTakedowns: true }),
+    (hydrateCtx as HydrateCtx).copy({
+      includeTakedowns: true,
+      labelers: labelers as HydrateCtx['labelers'],
+    }),
   )
   if (ctx.views.actorIsNoHosted(post.creator, profileState)) return undefined
   const author = ctx.views.profileBasic(post.creator, profileState) ?? {
@@ -422,9 +431,6 @@ export async function buildCommunityPostView(
       )
     }
   }
-  const labelers = augmentLabelers(
-    (hydrateCtx as { labelers?: unknown })?.labelers,
-  )
   // Reposts exist only for stub posts: they are public app.bsky.feed.repost
   // records, so the standard repost tables are the source of truth. Space
   // posts have no repost path yet (D28) and keep reporting zero.

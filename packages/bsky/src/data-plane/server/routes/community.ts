@@ -3,7 +3,7 @@ import * as dcbor from '@ipld/dag-cbor'
 import { CID } from 'multiformats/cid'
 import { sha256 } from 'multiformats/hashes/sha2'
 import type pg from 'pg'
-import { AtUri } from '@atproto/syntax'
+import { AtUri, isDatetimeString } from '@atproto/syntax'
 import {
   blackskySpaceLabelerDids,
   blackskySpaceUri,
@@ -905,7 +905,10 @@ async function projectLike(q: Queryable, op: ProjectionOp): Promise<string> {
 // (0016 §13.5). Anything else is ignored rather than failing the batch.
 async function projectLabel(q: Queryable, op: ProjectionOp): Promise<string> {
   if (op.operation === 'delete') {
-    await q.query('DELETE FROM space_label WHERE record_uri = $1', [op.uri])
+    await q.query(
+      'DELETE FROM space_label WHERE record_uri = $1 AND space_uri = $2',
+      [op.uri, op.spaceUri],
+    )
     return ''
   }
   if (
@@ -919,7 +922,8 @@ async function projectLabel(q: Queryable, op: ProjectionOp): Promise<string> {
     op.operation !== 'create' ||
     typeof record?.uri !== 'string' ||
     typeof record.val !== 'string' ||
-    typeof record.cts !== 'string'
+    typeof record.cts !== 'string' ||
+    (record.exp !== undefined && !isDatetimeString(record.exp))
   ) {
     return 'InvalidRecord'
   }
@@ -938,7 +942,7 @@ async function projectLabel(q: Queryable, op: ProjectionOp): Promise<string> {
       typeof record.cid === 'string' ? record.cid : '',
       record.val,
       record.cts,
-      typeof record.exp === 'string' ? record.exp : null,
+      record.exp ?? null,
     ],
   )
   return ''

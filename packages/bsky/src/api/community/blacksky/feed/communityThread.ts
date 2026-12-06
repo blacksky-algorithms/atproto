@@ -43,6 +43,7 @@ export async function buildCommunityThread(
     params.anchor,
   ])
   const allowedSpaceUris = [...new Set([...anchorSpaces, ...mixedSpaces])]
+  const preAuthorized = new Set(allowedSpaceUris)
   const { post } = await ctx.dataplane.getCommunityPost({
     uri: params.anchor as AtUriString,
     allowedSpaceUris,
@@ -92,6 +93,7 @@ export async function buildCommunityThread(
     0,
     viewer ?? undefined,
     replyDisabled,
+    preAuthorized,
   )
   if (!anchorView) {
     return {
@@ -168,6 +170,7 @@ export async function buildCommunityThread(
         0,
         viewer ?? undefined,
         replyDisabled,
+        preAuthorized,
       )
       if (!view) {
         // Gated ancestor (another space, or no longer viewable). Emitting a
@@ -277,6 +280,7 @@ export async function buildCommunityThread(
         0,
         viewer ?? undefined,
         replyDisabled,
+        preAuthorized,
       ),
     })),
   )
