@@ -1,0 +1,20 @@
+{
+  "lexicon": 1,
+  "id": "community.blacksky.feed",
+  "defs": {
+    "main": {
+      "type": "space",
+      "key": "any",
+      "title": "Blacksky community posts",
+      "description": "A Blacksky community space holding member posts and their interactions.",
+      "collections": [
+        "app.bsky.feed.post",
+        "app.bsky.feed.like",
+        "app.bsky.feed.repost",
+        "app.bsky.feed.threadgate",
+        "app.bsky.feed.postgate",
+        "com.atproto.label.record"
+      ]
+    }
+  }
+}
