@@ -11,7 +11,7 @@ import communityRoutes from '../../src/data-plane/server/routes/community.js'
  * indexing bug rather than a cursor bug. So this list uses `(sortAt, cid)`.
  */
 
-const SPACE = 'at://did:plc:tenant/space/community.blacksky.feed/private'
+const SPACE = 'at:space/did:plc:tenant/community.blacksky.feed/private'
 const CID = 'bafyreiacsg6vsw7ppwbnowzsdgstulhrwftirtcnvkcbnfgvhwjrnzfmsu'
 
 const routes = (rows: any[]) => {

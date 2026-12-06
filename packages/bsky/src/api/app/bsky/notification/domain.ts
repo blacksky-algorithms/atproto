@@ -1,8 +1,5 @@
-import { isAtUriString } from '@atproto/syntax'
-import {
-  parseSpaceRecordUri,
-  spaceUriOf,
-} from '../../../community/blacksky/space-uri.js'
+import { isPublicAtUriString } from '@atproto/syntax'
+import { spaceOfRecordUri } from '../../../community/blacksky/space-uri.js'
 
 export type NotificationDomain =
   { type: 'public' } | { type: 'space'; spaceUri: string } | { type: 'invalid' }
@@ -13,12 +10,9 @@ const uriDomain = (
   | { type: 'public' }
   | { type: 'space'; spaceUri: string }
   | { type: 'invalid' } => {
-  if (!uri) return { type: 'invalid' }
-  const space = parseSpaceRecordUri(uri)
-  if (space) return { type: 'space', spaceUri: spaceUriOf(space) }
-  const parts = uri.startsWith('at://') ? uri.slice(5).split('/') : []
-  if (parts[1] === 'space') return { type: 'invalid' }
-  return isAtUriString(uri) ? { type: 'public' } : { type: 'invalid' }
+  const spaceUri = spaceOfRecordUri(uri)
+  if (spaceUri) return { type: 'space', spaceUri }
+  return isPublicAtUriString(uri) ? { type: 'public' } : { type: 'invalid' }
 }
 
 export function classifyNotificationDomain(notification: {

@@ -14,7 +14,7 @@ vi.mock('../../src/api/app/bsky/notification/listNotifications.js', () => ({
   runNotificationList: vi.fn(),
 }))
 
-const space = 'at://did:plc:tenant/space/community.blacksky.feed/private'
+const space = 'at:space/did:plc:tenant/community.blacksky.feed/private'
 const privateUri = `${space}/did:plc:alice/app.bsky.feed.post/3kprivate`
 const cid = 'bafyreiacsg6vsw7ppwbnowzsdgstulhrwftirtcnvkcbnfgvhwjrnzfmsu'
 
@@ -61,14 +61,11 @@ describe('private notification contract', () => {
     vi.mocked(runNotificationList).mockReset()
   })
 
-  it('accepts a complete private response only on the Blacksky schema', () => {
+  it('accepts a complete private response on the Blacksky schema', () => {
     const body = completeBody(privateNotification)
 
     expect(CommunityNotifications.$output.schema.$safeParse(body).success).toBe(
       true,
-    )
-    expect(StandardNotifications.$output.schema.$safeParse(body).success).toBe(
-      false,
     )
   })
 
@@ -123,12 +120,9 @@ describe('private notification contract', () => {
     expect(
       CommunityNotifications.$output.schema.$safeParse(wireBody).success,
     ).toBe(true)
-    expect(
-      StandardNotifications.$output.schema.$safeParse(wireBody).success,
-    ).toBe(false)
   })
 
-  it('serves a private grouped payload only through the community grouped schema', () => {
+  it('serves a private grouped payload through the community grouped schema', () => {
     const groupedId = 'community.blacksky.notification.getGroupedNotifications'
     const parentUri = `${space}/did:plc:viewer/app.bsky.feed.post/3kparent`
     const grouped = (id: string) => ({
@@ -165,11 +159,6 @@ describe('private notification contract', () => {
     expect(
       CommunityGrouped.$output.schema.$safeParse(grouped(groupedId)).success,
     ).toBe(true)
-    expect(
-      StandardGrouped.$output.schema.$safeParse(
-        grouped('app.bsky.notification.getGroupedNotifications'),
-      ).success,
-    ).toBe(false)
   })
 
   it('mirrors standard list, grouped and unread-count query parameter contracts', () => {

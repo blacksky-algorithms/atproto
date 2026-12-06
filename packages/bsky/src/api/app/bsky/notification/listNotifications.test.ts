@@ -7,8 +7,8 @@ vi.mock('../../../community/blacksky/tenant-gate.js', () => ({
   canViewSpace: vi.fn(),
 }))
 
-const firstSpace = 'at://did:plc:tenant/space/community.blacksky.feed/first'
-const secondSpace = 'at://did:plc:tenant/space/community.blacksky.feed/second'
+const firstSpace = 'at:space/did:plc:tenant/community.blacksky.feed/first'
+const secondSpace = 'at:space/did:plc:tenant/community.blacksky.feed/second'
 
 const notification = (uri: string, index: number) => ({
   recipientDid: 'did:plc:viewer',

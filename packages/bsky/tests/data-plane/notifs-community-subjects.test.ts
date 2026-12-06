@@ -185,7 +185,7 @@ describe('notification listing for community-only subjects', () => {
   })
 
   it('surfaces a live space record only when space notifications are requested', async () => {
-    const SPACE = 'at://did:plc:tenant/space/community.blacksky.feed/private'
+    const SPACE = 'at:space/did:plc:tenant/community.blacksky.feed/private'
     const SPACE_POST = `${SPACE}/did:plc:alice/app.bsky.feed.post/mention`
     await db.db
       .insertInto('community_post')

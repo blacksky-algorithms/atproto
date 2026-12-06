@@ -23,7 +23,7 @@ import {
 import { GENERIC_PUSH_COPY } from '../../src/data-plane/server/notification-push-copy.js'
 import { Namespaces } from '../../src/stash.js'
 
-const GATED_SPACE = 'at://did:plc:tenant/space/community.blacksky.feed/private'
+const GATED_SPACE = 'at:space/did:plc:tenant/community.blacksky.feed/private'
 
 describe('notification push bridge', () => {
   let db: Database
@@ -711,7 +711,7 @@ describe('notification push bridge', () => {
         rkey: 'gated',
         creator: 'did:plc:recipient',
         text: 'private feed secret',
-        space_uri: 'at://did:plc:tenant/space/community.blacksky.feed/private',
+        space_uri: 'at:space/did:plc:tenant/community.blacksky.feed/private',
         createdAt: now,
         indexedAt: now,
       })

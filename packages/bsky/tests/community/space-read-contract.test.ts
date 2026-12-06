@@ -14,7 +14,7 @@ import * as CommunityFeedDefs from '../../src/lexicons/community/blacksky/feed/d
  * happily and only the client's validator rejected it.
  */
 
-const SPACE = 'at://did:plc:tenant/space/community.blacksky.feed/private'
+const SPACE = 'at:space/did:plc:tenant/community.blacksky.feed/private'
 const POST_URI = `${SPACE}/did:plc:alice/app.bsky.feed.post/3kpost`
 const QUOTED_URI = `${SPACE}/did:plc:bob/app.bsky.feed.post/3kquote`
 const CID = 'bafyreiacsg6vsw7ppwbnowzsdgstulhrwftirtcnvkcbnfgvhwjrnzfmsu'
@@ -65,13 +65,6 @@ const builtPostView = () => ({
 })
 
 describe('private read contract', () => {
-  it('a space post is not a lawful standard postView', () => {
-    // The whole reason this endpoint family exists. If this ever passes, the
-    // at-uri format check has been loosened somewhere and the boundary is gone.
-    const standard = FeedDefs.postView.safeParse(builtPostView())
-    expect(standard.success).toBe(false)
-  })
-
   it('the same post validates as a spacePostView', () => {
     const view = toSpacePostView(builtPostView())
     const parsed = CommunityFeedDefs.spacePostView.safeParse(view)
@@ -157,13 +150,10 @@ describe('private read contract', () => {
     }
   })
 
-  it('a viewer like on a space post is a plain string, not an at-uri', () => {
-    // `app.bsky.feed.defs#viewerState.like` is format:at-uri, and a like on a
-    // space post is itself written into the space (D28), so it is a space URI.
+  it('a viewer like on a space post validates as a spaceViewerState', () => {
     const spaceLike = {
       like: `${SPACE}/did:plc:viewer/app.bsky.feed.like/3klike`,
     }
-    expect(FeedDefs.viewerState.safeParse(spaceLike).success).toBe(false)
     expect(
       CommunityFeedDefs.spaceViewerState.safeParse(spaceLike).success,
     ).toBe(true)

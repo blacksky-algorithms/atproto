@@ -8,8 +8,8 @@ import * as CommunityFeedDefs from '../../src/lexicons/community/blacksky/feed/d
 import * as GetSpacePostLikes from '../../src/lexicons/community/blacksky/feed/getSpacePostLikes.defs.js'
 import * as GetSpacePostQuotes from '../../src/lexicons/community/blacksky/feed/getSpacePostQuotes.defs.js'
 
-const SPACE = 'at://did:plc:tenant/space/community.blacksky.feed/private'
-const OTHER_SPACE = 'at://did:plc:tenant/space/community.blacksky.feed/other'
+const SPACE = 'at:space/did:plc:tenant/community.blacksky.feed/private'
+const OTHER_SPACE = 'at:space/did:plc:tenant/community.blacksky.feed/other'
 const POST = `${SPACE}/did:plc:alice/app.bsky.feed.post/root`
 const LEGACY_POST = 'at://did:plc:alice/community.blacksky.feed.post/legacy'
 const VIEWER = 'did:plc:viewer'

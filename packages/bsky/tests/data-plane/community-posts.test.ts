@@ -59,7 +59,7 @@ describe('community post tenant discriminator', () => {
     await insertPost(legacyUri, null)
     await insertPost(
       tenantUri,
-      'at://did:plc:tenant/space/community.blacksky.feed/private',
+      'at:space/did:plc:tenant/community.blacksky.feed/private',
     )
 
     const routes = communityRoutes(db, undefined) as any
@@ -108,7 +108,7 @@ describe('community post tenant discriminator', () => {
   })
 
   it('requires a resolved space decision on per-post reads', async () => {
-    const spaceUri = 'at://did:plc:tenant/space/community.blacksky.feed/private'
+    const spaceUri = 'at:space/did:plc:tenant/community.blacksky.feed/private'
     const uri = 'at://did:plc:alice/community.blacksky.feed.post/tenant'
     await insertPost(uri, spaceUri)
 
@@ -131,7 +131,7 @@ describe('community post tenant discriminator', () => {
   })
 
   it('returns no space row from any community content RPC without a decision', async () => {
-    const spaceUri = 'at://did:plc:tenant/space/community.blacksky.feed/private'
+    const spaceUri = 'at:space/did:plc:tenant/community.blacksky.feed/private'
     const root = `${spaceUri}/did:plc:alice/app.bsky.feed.post/root`
     const child = `${spaceUri}/did:plc:alice/app.bsky.feed.post/child`
     await insertPost(root, spaceUri)
@@ -215,7 +215,7 @@ describe('community post tenant discriminator', () => {
     const createdAt = new Date().toISOString()
     const legacyUri = 'at://did:plc:alice/community.blacksky.feed.post/legacy'
     const tenantUri = 'at://did:plc:alice/community.blacksky.feed.post/tenant'
-    const spaceUri = 'at://did:plc:tenant/space/community.blacksky.feed/private'
+    const spaceUri = 'at:space/did:plc:tenant/community.blacksky.feed/private'
 
     await routes.submitCommunityPost({
       uri: legacyUri,
@@ -249,17 +249,16 @@ describe('community post tenant discriminator', () => {
     {
       name: 'legacy to tenant',
       initialFeed: undefined,
-      submittedFeed:
-        'at://did:plc:tenant/space/community.blacksky.feed/private',
+      submittedFeed: 'at:space/did:plc:tenant/community.blacksky.feed/private',
     },
     {
       name: 'tenant to legacy',
-      initialFeed: 'at://did:plc:tenant/space/community.blacksky.feed/private',
+      initialFeed: 'at:space/did:plc:tenant/community.blacksky.feed/private',
       submittedFeed: undefined,
     },
     {
       name: 'between tenants',
-      initialFeed: 'at://did:plc:tenant/space/community.blacksky.feed/private',
+      initialFeed: 'at:space/did:plc:tenant/community.blacksky.feed/private',
       submittedFeed:
         'at://did:plc:other-tenant/app.bsky.feed.generator/private',
     },
@@ -299,7 +298,7 @@ describe('community post tenant discriminator', () => {
     const routes = communityRoutes(db, undefined) as any
     const createdAt = new Date().toISOString()
     const uri = 'at://did:plc:alice/community.blacksky.feed.post/idempotent'
-    const spaceUri = 'at://did:plc:tenant/space/community.blacksky.feed/private'
+    const spaceUri = 'at:space/did:plc:tenant/community.blacksky.feed/private'
     await routes.submitCommunityPost({
       uri,
       rkey: 'idempotent',
@@ -331,7 +330,7 @@ describe('community post tenant discriminator', () => {
   it('excludes space rows from public reply and quote aggregates', async () => {
     const root = 'at://did:plc:alice/community.blacksky.feed.post/root'
     const publicReply = 'at://did:plc:bob/community.blacksky.feed.post/public'
-    const spaceUri = 'at://did:plc:tenant/space/community.blacksky.feed/private'
+    const spaceUri = 'at:space/did:plc:tenant/community.blacksky.feed/private'
     const spaceReply = `${spaceUri}/did:plc:bob/app.bsky.feed.post/private`
     await insertPost(root, null)
     await insertPost(publicReply, null)
@@ -372,7 +371,7 @@ describe('community post tenant discriminator', () => {
 
   it('keeps projected space likes out of every public like reader', async () => {
     const subject = 'at://did:plc:alice/community.blacksky.feed.post/root'
-    const spaceUri = 'at://did:plc:tenant/space/community.blacksky.feed/private'
+    const spaceUri = 'at:space/did:plc:tenant/community.blacksky.feed/private'
     const routes = communityRoutes(db, undefined) as any
     await routes.projectCommunityRecord({
       collection: 'app.bsky.feed.like',
@@ -433,10 +432,10 @@ describe('community post tenant discriminator', () => {
 
   it('reads space likes with exact-space filtering and a stable tie-breaker', async () => {
     const subject =
-      'at://did:plc:tenant/space/community.blacksky.feed/private/did:plc:alice/app.bsky.feed.post/root'
-    const spaceUri = 'at://did:plc:tenant/space/community.blacksky.feed/private'
+      'at:space/did:plc:tenant/community.blacksky.feed/private/did:plc:alice/app.bsky.feed.post/root'
+    const spaceUri = 'at:space/did:plc:tenant/community.blacksky.feed/private'
     const otherSpaceUri =
-      'at://did:plc:tenant/space/community.blacksky.feed/other'
+      'at:space/did:plc:tenant/community.blacksky.feed/other'
     const timestamp = '2026-08-18T00:00:00.000Z'
     const route = likeRoutes(db) as any
 
@@ -490,10 +489,10 @@ describe('community post tenant discriminator', () => {
 
   it('reads space quotes with exact-space filtering and stable pagination', async () => {
     const subject =
-      'at://did:plc:tenant/space/community.blacksky.feed/private/did:plc:alice/app.bsky.feed.post/root'
-    const spaceUri = 'at://did:plc:tenant/space/community.blacksky.feed/private'
+      'at:space/did:plc:tenant/community.blacksky.feed/private/did:plc:alice/app.bsky.feed.post/root'
+    const spaceUri = 'at:space/did:plc:tenant/community.blacksky.feed/private'
     const otherSpaceUri =
-      'at://did:plc:tenant/space/community.blacksky.feed/other'
+      'at:space/did:plc:tenant/community.blacksky.feed/other'
     const timestamp = '2026-08-18T00:00:00.000Z'
     const route = communityRoutes(db, undefined) as any
     const quoteRows = [
@@ -535,7 +534,7 @@ describe('community post tenant discriminator', () => {
   it('keeps legacy readers on their existing public-only behavior', async () => {
     const legacySubject =
       'at://did:plc:alice/community.blacksky.feed.post/legacy-subject'
-    const spaceUri = 'at://did:plc:tenant/space/community.blacksky.feed/private'
+    const spaceUri = 'at:space/did:plc:tenant/community.blacksky.feed/private'
     const routes = communityRoutes(db, undefined) as any
     const likes = likeRoutes(db) as any
 
@@ -593,7 +592,7 @@ describe('community post tenant discriminator', () => {
     const alice = 'did:plc:alice'
     const bob = 'did:plc:bob'
     const mallory = 'did:plc:mallory'
-    const spaceUri = 'at://did:plc:tenant/space/community.blacksky.feed/private'
+    const spaceUri = 'at:space/did:plc:tenant/community.blacksky.feed/private'
     const root = `${spaceUri}/${alice}/app.bsky.feed.post/root`
     const reply = `${spaceUri}/${bob}/app.bsky.feed.post/reply`
     const routes = communityRoutes(db, undefined) as any
@@ -638,9 +637,8 @@ describe('community post tenant discriminator', () => {
 
   it('recounts unread space notifications from the current decisions', async () => {
     const viewer = 'did:plc:notification-viewer'
-    const firstSpace = 'at://did:plc:tenant/space/community.blacksky.feed/first'
-    const secondSpace =
-      'at://did:plc:tenant/space/community.blacksky.feed/second'
+    const firstSpace = 'at:space/did:plc:tenant/community.blacksky.feed/first'
+    const secondSpace = 'at:space/did:plc:tenant/community.blacksky.feed/second'
     const firstPost = `${firstSpace}/did:plc:alice/app.bsky.feed.post/first`
     const firstSubject = `${firstSpace}/did:plc:bob/app.bsky.feed.post/first-subject`
     const secondPost = `${secondSpace}/did:plc:alice/app.bsky.feed.post/second`
@@ -799,7 +797,7 @@ describe('community post tenant discriminator', () => {
 
   it('filters private rows before applying the standard notification limit', async () => {
     const viewer = 'did:plc:notification-list-viewer'
-    const spaceUri = 'at://did:plc:tenant/space/community.blacksky.feed/private'
+    const spaceUri = 'at:space/did:plc:tenant/community.blacksky.feed/private'
     const privatePost = `${spaceUri}/did:plc:alice/app.bsky.feed.post/private`
     const flaggedPost = `${spaceUri}/did:plc:alice/app.bsky.feed.post/flagged`
     const publicPost = 'at://did:plc:alice/app.bsky.feed.post/public'
@@ -980,10 +978,8 @@ describe('community post tenant discriminator', () => {
     })
 
     it('applies a projected flag and unflag only inside the asserted space', async () => {
-      const spaceUri =
-        'at://did:plc:tenant/space/community.blacksky.feed/private'
-      const otherSpace =
-        'at://did:plc:tenant/space/community.blacksky.feed/other'
+      const spaceUri = 'at:space/did:plc:tenant/community.blacksky.feed/private'
+      const otherSpace = 'at:space/did:plc:tenant/community.blacksky.feed/other'
       const uri = `${spaceUri}/did:plc:alice/app.bsky.feed.post/target`
       const actionUri =
         'at://did:plc:tenant/community.blacksky.moderation.action/3kact'

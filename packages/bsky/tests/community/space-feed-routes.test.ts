@@ -4,7 +4,7 @@ import getCommunityTimelineRoute from '../../src/api/community/blacksky/feed/get
 import getSpaceFeedRoute from '../../src/api/community/blacksky/feed/getSpaceFeed.js'
 import { clearTenantGateCaches } from '../../src/api/community/blacksky/tenant-gate.js'
 
-const SPACE = 'at://did:plc:tenant/space/community.blacksky.feed/private'
+const SPACE = 'at:space/did:plc:tenant/community.blacksky.feed/private'
 const FEED = 'at://did:plc:tenant/app.bsky.feed.generator/private'
 const PUBLIC_FEED = 'at://did:plc:tenant/app.bsky.feed.generator/public'
 const VIEWER = 'did:plc:viewer'
@@ -250,7 +250,7 @@ describe('getSpaceFeed', () => {
     const ctx = makeCtx([row('a')])
     const foreign = row('foreign')
     foreign.uri =
-      'at://did:plc:other/space/community.blacksky.feed/private/did:plc:alice/app.bsky.feed.post/foreign'
+      'at:space/did:plc:other/community.blacksky.feed/private/did:plc:alice/app.bsky.feed.post/foreign'
     mockNetwork(true, [foreign.uri, row('a').uri])
 
     const res = await registerHandler(ctx)({ feed: FEED, limit: 30 })

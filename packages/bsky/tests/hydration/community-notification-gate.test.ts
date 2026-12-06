@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { Hydrator } from '../../src/hydration/hydrator.js'
 
 const legacyUri = 'at://did:plc:alice/community.blacksky.feed.post/legacy'
-const spaceUri = 'at://did:plc:tenant/space/community.blacksky.feed/private'
+const spaceUri = 'at:space/did:plc:tenant/community.blacksky.feed/private'
 const tenantUri = `${spaceUri}/did:plc:alice/app.bsky.feed.post/tenant`
 
 describe('community notification hydration gate', () => {

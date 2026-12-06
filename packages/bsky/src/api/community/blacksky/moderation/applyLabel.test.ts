@@ -4,7 +4,7 @@ import applyLabelRoute from './applyLabel.js'
 const BSKY_POST = 'at://did:plc:alice/app.bsky.feed.post/3kpost'
 const COMMUNITY_POST = 'at://did:plc:alice/community.blacksky.feed.post/3kpost'
 const SPACE_POST =
-  'at://did:plc:tenant/space/community.blacksky.feed/private/did:plc:alice/app.bsky.feed.post/3kpost'
+  'at:space/did:plc:tenant/community.blacksky.feed/private/did:plc:alice/app.bsky.feed.post/3kpost'
 const CID = 'bafyreiacsg6vsw7ppwbnowzsdgstulhrwftirtcnvkcbnfgvhwjrnzfmsu'
 const MOD = 'did:plc:mod'
 

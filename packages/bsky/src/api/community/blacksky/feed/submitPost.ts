@@ -1,5 +1,6 @@
 import { subsystemLogger } from '@atproto/common'
 import type { AtUriString, CidString } from '@atproto/lex-schema'
+import { isSpaceAtUriString } from '@atproto/syntax'
 import {
   AuthRequiredError,
   InvalidRequestError,
@@ -12,7 +13,6 @@ import {
 } from '../../../../data-plane/client/util.js'
 import { community } from '../../../../lexicons/index.js'
 import { findBlobMetadata } from '../../../../util/find-blob-refs.js'
-import { isSpaceUri } from '../space-uri.js'
 
 const logger = subsystemLogger('bsky:moderation')
 
@@ -54,7 +54,10 @@ export default function (server: Server, ctx: AppContext) {
         // This endpoint only ever writes a stub post, which has no space. A
         // reply into a space thread has to be written into that space, or the
         // thread ends up spanning two access domains.
-        if (isSpaceUri(rootUri) || isSpaceUri(reply.parent.uri)) {
+        if (
+          isSpaceAtUriString(rootUri) ||
+          isSpaceAtUriString(reply.parent.uri)
+        ) {
           throw new InvalidRequestError(
             'Replies to space posts must be written into the space',
             'InvalidReply',
@@ -82,7 +85,7 @@ export default function (server: Server, ctx: AppContext) {
       // exists, and who wrote it.
       const quotedUri =
         (embed as any)?.record?.uri ?? (embed as any)?.record?.record?.uri
-      if (isSpaceUri(quotedUri)) {
+      if (isSpaceAtUriString(quotedUri)) {
         throw new InvalidRequestError(
           'Cannot quote a space post outside its space',
           'InvalidEmbed',

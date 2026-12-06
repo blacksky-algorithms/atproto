@@ -1,6 +1,6 @@
 import { Timestamp } from '@bufbuild/protobuf'
 import type { ServiceImpl } from '@connectrpc/connect'
-import { sql } from 'kysely'
+import { type RawBuilder, sql } from 'kysely'
 import { keyBy } from '@atproto/common'
 import { lexParse } from '@atproto/lex-json'
 import { NOTIFICATION_REASON } from '../../../api/app/bsky/notification/constants.js'
@@ -165,22 +165,22 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
       // Existence + takedown gate dispatches by collection: recordUri for
       // like/follow/repost/block notifications resolves in the typed tables
       // (their record rows are being dropped), everything else in record.
-      // All arms are uri primary-key probes. The `space` arm covers seven-
-      // segment permissioned uris, whose moderation flag is the community-side
-      // analog of takedownRef.
+      // All arms are uri primary-key probes. The `space` arm covers
+      // permissioned-space record uris, whose moderation flag is the
+      // community-side analog of takedownRef.
       .where(
         sql<boolean>`(
           (
-            split_part(notification."recordUri", '/', 4) <> 'space' AND
+            notification."recordUri" NOT LIKE 'at:space/%' AND
             (
               notification."reasonSubject" IS NULL OR
-              split_part(notification."reasonSubject", '/', 4) <> 'space'
+              notification."reasonSubject" NOT LIKE 'at:space/%'
             )
           ) OR (
-            split_part(notification."recordUri", '/', 4) = 'space' AND
+            notification."recordUri" LIKE 'at:space/%' AND
             (
               notification."reasonSubject" IS NULL OR
-              split_part(notification."reasonSubject", '/', 4) = 'space'
+              notification."reasonSubject" LIKE 'at:space/%'
             ) AND EXISTS (
               SELECT 1 FROM community_post cp
               WHERE cp.uri = notification."recordUri"
@@ -200,7 +200,7 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
       )
       .where(
         sql<boolean>`(
-          CASE split_part(notification."recordUri", '/', 4)
+          CASE ${uriCollectionOrSpace(sql.ref('notification.recordUri'))}
             WHEN 'space' THEN true
             WHEN 'app.bsky.feed.like' THEN EXISTS (SELECT 1 FROM "like" l WHERE l.uri = notification."recordUri" AND l."takedownRef" IS NULL)
             WHEN 'app.bsky.feed.repost' THEN EXISTS (SELECT 1 FROM repost rp WHERE rp.uri = notification."recordUri" AND rp."takedownRef" IS NULL)
@@ -357,9 +357,11 @@ export const notificationPreferencesLexToProtobuf = (
 // rest still resolve through the record store. reasonSubject is usually
 // a post uri, but via-repost reasons carry the repost uri.
 //
-// A space record uri has seven segments, so segment 4 is the literal
-// `space` rather than a collection, and the record store never holds one
-// — permissioned content only ever reaches `community_post`. A legacy
+const uriCollectionOrSpace = (uri: RawBuilder<unknown>) =>
+  sql<string>`CASE WHEN ${uri} LIKE 'at:space/%' THEN 'space' ELSE split_part(${uri}, '/', 4) END`
+
+// The record store never holds a space record uri — permissioned content
+// only ever reaches `community_post`. A legacy
 // community stub resolves there too: its body, deletion and moderation
 // flag live in `community_post`, never in `record`. A via-repost subject
 // is only as eligible as the post that repost points at.
@@ -368,7 +370,7 @@ export const notificationPreferencesLexToProtobuf = (
 // that exists only in a typed table surfaces in either list.
 const eligibleSubjectClause = sql<boolean>`(
     notif."reasonSubject" IS NULL OR
-    CASE split_part(notif."reasonSubject", '/', 4)
+    CASE ${uriCollectionOrSpace(sql.ref('notif.reasonSubject'))}
       WHEN 'space' THEN EXISTS (
         SELECT 1 FROM community_post cp
         WHERE cp.uri = notif."reasonSubject"
@@ -399,16 +401,16 @@ const eligibleSubjectClause = sql<boolean>`(
 
 // Space records never reach a public-only read, as record or as subject.
 const publicOnlyClause = sql<boolean>`(
-  split_part(notif."recordUri", '/', 4) <> 'space' AND
+  notif."recordUri" NOT LIKE 'at:space/%' AND
   (
     notif."reasonSubject" IS NULL OR
-    split_part(notif."reasonSubject", '/', 4) <> 'space'
+    notif."reasonSubject" NOT LIKE 'at:space/%'
   )
 )`
 
 // A space record only surfaces while its community_post row is live.
 const liveSpaceRecordClause = sql<boolean>`(
-  split_part(notif."recordUri", '/', 4) <> 'space' OR EXISTS (
+  notif."recordUri" NOT LIKE 'at:space/%' OR EXISTS (
     SELECT 1 FROM community_post cp
     WHERE cp.uri = notif."recordUri"
       AND cp.moderation_flagged_at IS NULL

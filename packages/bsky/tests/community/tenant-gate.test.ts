@@ -8,7 +8,7 @@ import {
   clearTenantGateCaches,
 } from '../../src/api/community/blacksky/tenant-gate.js'
 
-const spaceUri = 'at://did:plc:tenant/space/community.blacksky.feed/private'
+const spaceUri = 'at:space/did:plc:tenant/community.blacksky.feed/private'
 const postUri = `${spaceUri}/did:plc:alice/app.bsky.feed.post/3kpost`
 const stubPostUri = 'at://did:plc:alice/community.blacksky.feed.post/3kstub'
 const viewer = 'did:plc:viewer'
@@ -232,7 +232,7 @@ describe('community post tenant gate', () => {
   it('fails closed on an unmanaged space type without any network call', async () => {
     // A recognised type is necessary but never sufficient: a space type this
     // appview does not manage has no configured decider.
-    const otherType = 'at://did:plc:tenant/space/com.example.other/private'
+    const otherType = 'at:space/did:plc:tenant/com.example.other/private'
     const fetchMock = vi.fn()
     vi.stubGlobal('fetch', fetchMock)
     await expect(canViewSpace(ctx, otherType, viewer)).resolves.toBe(false)
@@ -310,7 +310,7 @@ describe('community post tenant gate', () => {
 })
 
 describe('space-backed feeds', () => {
-  const spaceUri = 'at://did:plc:tenant/space/community.blacksky.feed/private'
+  const spaceUri = 'at:space/did:plc:tenant/community.blacksky.feed/private'
   const authorityDid = 'did:plc:tenant'
 
   it('recognises a feed as space-backed only for a real space uri', async () => {
@@ -333,11 +333,16 @@ describe('space-backed feeds', () => {
       isSpaceBackedFeed(config('at://did:plc:tenant/app.bsky.feed.post/3k')),
     ).toBe(false)
     expect(isSpaceBackedFeed(config('nonsense'))).toBe(false)
+    expect(
+      isSpaceBackedFeed(
+        config('at://did:plc:tenant/space/community.blacksky.feed/private'),
+      ),
+    ).toBe(false)
   })
 })
 
 describe('guard recognition of space content', () => {
-  const space = 'at://did:plc:tenant/space/community.blacksky.feed/private'
+  const space = 'at:space/did:plc:tenant/community.blacksky.feed/private'
 
   it('treats any space record as community content', async () => {
     const { isCommunityUri } =
@@ -358,6 +363,11 @@ describe('guard recognition of space content', () => {
     expect(isCommunityUri('at://did:plc:a/app.bsky.feed.post/3k')).toBe(false)
     // Nor does the space itself, which addresses no record.
     expect(isCommunityUri(space)).toBe(false)
+    expect(
+      isCommunityUri(
+        'at://did:plc:tenant/space/community.blacksky.feed/private/did:plc:a/app.bsky.feed.post/3k',
+      ),
+    ).toBe(false)
     expect(isCommunityUri(undefined)).toBe(false)
   })
 })

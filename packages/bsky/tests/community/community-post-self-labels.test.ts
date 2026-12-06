@@ -18,7 +18,7 @@ const AUTHOR = 'did:plc:author'
 const POST = `at://${AUTHOR}/community.blacksky.feed.post/3m2post`
 const QUOTER = `at://${AUTHOR}/community.blacksky.feed.post/3m2quote`
 const SPACE_POST =
-  'at://did:plc:tenant/space/community.blacksky.feed/private/did:plc:author/app.bsky.feed.post/3kpost'
+  'at:space/did:plc:tenant/community.blacksky.feed/private/did:plc:author/app.bsky.feed.post/3kpost'
 const CID = 'bafyreiacsg6vsw7ppwbnowzsdgstulhrwftirtcnvkcbnfgvhwjrnzfmsu'
 const CREATED_AT = '2026-08-06T12:00:00.000Z'
 const LABELER_LABEL = {
@@ -119,7 +119,7 @@ describe('community post self-labels', () => {
       {},
       row({
         uri: SPACE_POST,
-        spaceUri: 'at://did:plc:tenant/space/community.blacksky.feed/private',
+        spaceUri: 'at:space/did:plc:tenant/community.blacksky.feed/private',
       }),
     )
 

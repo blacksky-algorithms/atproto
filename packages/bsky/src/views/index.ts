@@ -23,7 +23,6 @@ import type {
   NotificationGroup,
   NotificationItem,
 } from '../api/app/bsky/notification/grouping/grouping.js'
-import { parseSpaceRecordUri } from '../api/community/blacksky/space-uri.js'
 import type { Actor, ProfileViewerState } from '../hydration/actor.js'
 import {
   type AssociatedSiteStandardRecord,
@@ -2891,18 +2890,11 @@ export class Views {
     state: HydrationState,
   ): Un$Typed<NotificationView> | undefined {
     if (!notif.timestamp || !notif.reason) return
-    // A space record uri is not an at-uri: its authority is the space and both
-    // the author and the collection are later segments, so AtUri would name the
-    // community as the author and `space` as the collection.
-    const inSpace = parseSpaceRecordUri(notif.uri)
-    const uri = inSpace
-      ? {
-          did: inSpace.authorDid as DidString,
-          collection: inSpace.collection,
-        }
-      : new AtUri(notif.uri)
+    const uri = new AtUri(notif.uri)
+    const authorDid = uri.isSpace ? uri.authorDid : uri.did
+    if (!authorDid) return
 
-    const author = this.profile(uri.did, state)
+    const author = this.profile(authorDid, state)
     if (!author) return
 
     let recordInfo:
@@ -2917,7 +2909,7 @@ export class Views {
       | null
     let starterPackUri: AtUriString | undefined
 
-    if (inSpace) {
+    if (uri.isSpace) {
       // Space posts are hydrated into `posts` under their full space uri; a
       // missing one means deleted or no longer viewable, which reads the same
       // way to the client as a deleted community post.

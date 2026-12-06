@@ -1,7 +1,8 @@
+import { AtUri, isSpaceRefString } from '@atproto/syntax'
 import { createServiceJwt } from '@atproto/xrpc-server'
 import type { AppContext } from '../../../context.js'
 import { community } from '../../../lexicons/index.js'
-import { isSpaceUri, parseSpaceUri, spaceOfRecordUri } from './space-uri.js'
+import { spaceOfRecordUri } from './space-uri.js'
 
 /**
  * Our own space-keyed access question. The spec's
@@ -54,7 +55,7 @@ export type CommunityFeedConfig = community.blacksky.feed.config.Main & {
  */
 export const isSpaceBackedFeed = (
   config: CommunityFeedConfig | null | undefined,
-): boolean => !!config?.space && isSpaceUri(config.space)
+): boolean => isSpaceRefString(config?.space)
 
 type CacheEntry<T> = {
   value: T
@@ -192,8 +193,12 @@ const fetchJson = async (url: URL, token: string) => {
  * absent pin, or an unmanaged space type, yields `null` and fails closed.
  */
 const managingAppForSpace = (spaceUri: string): string | null => {
-  const ref = parseSpaceUri(spaceUri)
-  if (!ref || ref.spaceType !== SUPPORTED_SPACE_TYPE) return null
+  if (
+    !isSpaceRefString(spaceUri) ||
+    new AtUri(spaceUri).spaceType !== SUPPORTED_SPACE_TYPE
+  ) {
+    return null
+  }
   return MANAGING_APP() || null
 }
 
@@ -291,7 +296,7 @@ export const canViewSpace = async (
   viewer: string | null | undefined,
 ): Promise<boolean> => {
   if (process.env.COMMUNITY_POSTS_ENABLED === 'false' || !viewer) return false
-  if (!isSpaceUri(spaceUri)) return false
+  if (!isSpaceRefString(spaceUri)) return false
   try {
     return await delegatedSpaceCheck(ctx, spaceUri, viewer, 'view')
   } catch {

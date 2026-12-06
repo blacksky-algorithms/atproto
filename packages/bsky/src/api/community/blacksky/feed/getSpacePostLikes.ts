@@ -7,11 +7,7 @@ import {
 import type { AppContext } from '../../../../context.js'
 import { community } from '../../../../lexicons/index.js'
 import { resHeaders } from '../../../util.js'
-import {
-  isSpaceRecordUri,
-  parseSpaceRecordUri,
-  spaceUriOf,
-} from '../space-uri.js'
+import { spaceOfRecordUri, spaceRecordAuthor } from '../space-uri.js'
 import { canViewSpace } from '../tenant-gate.js'
 
 export default function (server: Server, ctx: AppContext) {
@@ -19,14 +15,15 @@ export default function (server: Server, ctx: AppContext) {
     auth: ctx.authVerifier.standard,
     handler: async ({ params, auth, req }) => {
       const viewer = auth.credentials.iss
-      const spaceRecord = parseSpaceRecordUri(params.uri)
-      if (!isSpaceRecordUri(params.uri) || !spaceRecord) {
+      const spaceUri = spaceOfRecordUri(params.uri)
+      const authorDid = spaceRecordAuthor(params.uri)
+      if (!spaceUri || !authorDid) {
         throw new InvalidRequestError(
           'URI is not a permissioned-space record',
           'InvalidRequest',
         )
       }
-      if (!(await canViewSpace(ctx, spaceUriOf(spaceRecord), viewer))) {
+      if (!(await canViewSpace(ctx, spaceUri, viewer))) {
         throw new AuthRequiredError(
           'Must have access to this space',
           'MembershipRequired',
@@ -49,11 +46,10 @@ export default function (server: Server, ctx: AppContext) {
       const [profileState, blocks] = await Promise.all([
         ctx.hydrator.hydrateProfiles(likerDids, hydrateCtx),
         ctx.hydrator.hydrateBidirectionalBlocks(
-          new Map([[spaceRecord.authorDid as DidString, likerDids]]),
+          new Map([[authorDid, likerDids]]),
           hydrateCtx,
         ),
       ])
-      const authorDid = spaceRecord.authorDid as DidString
       const likes = result.likes.flatMap((like) => {
         const likerDid = like.creator as DidString
         if (

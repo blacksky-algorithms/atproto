@@ -37,7 +37,7 @@ describe('getFeed community hydration', () => {
             {
               uri: tenantUri,
               spaceUri:
-                'at://did:plc:tenant/space/community.blacksky.feed/private',
+                'at:space/did:plc:tenant/community.blacksky.feed/private',
             },
           ],
         }),

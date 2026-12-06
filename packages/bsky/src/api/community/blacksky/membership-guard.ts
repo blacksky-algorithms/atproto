@@ -65,9 +65,7 @@ export async function assertCommunityMembershipForUris(
   }
   return [
     ...new Set(
-      communityUris
-        .map(spaceOfRecordUri)
-        .filter((space): space is string => space !== null),
+      communityUris.map(spaceOfRecordUri).filter((space) => space !== null),
     ),
   ]
 }

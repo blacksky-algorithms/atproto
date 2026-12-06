@@ -64,7 +64,7 @@ describe('label hydration', () => {
   })
 
   it('returns no public label for a permissioned-space subject', async () => {
-    const space = 'at://did:plc:tenant/space/community.blacksky.feed/private'
+    const space = 'at:space/did:plc:tenant/community.blacksky.feed/private'
     const subject = `${space}/${carol}/app.bsky.feed.post/3kprivate`
     await createLabel({
       src: alice,

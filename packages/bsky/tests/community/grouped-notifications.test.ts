@@ -41,7 +41,7 @@ const standard = app.bsky.notification.getGroupedNotifications
 const communityDefs = community.blacksky.notification.getGroupedNotifications
 
 const spaceUri = (name: string) =>
-  `at://${TENANT}/space/community.blacksky.feed/${name}`
+  `at:space/${TENANT}/community.blacksky.feed/${name}`
 const spacePostUri = (space: string, author: string, rkey: string) =>
   `${space}/${author}/app.bsky.feed.post/${rkey}`
 
@@ -239,7 +239,7 @@ describe('community grouped notifications', () => {
       $type: `${standard.$lxm}#likeGroup`,
       post: pub.ref.uriStr,
     })
-    expect(JSON.stringify(publicOnly)).not.toContain('/space/')
+    expect(JSON.stringify(publicOnly)).not.toContain('at:space/')
   })
 
   it('judges blocks and mutes by the author of a space record, not its tenant authority', async () => {

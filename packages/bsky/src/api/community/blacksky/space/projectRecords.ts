@@ -1,3 +1,4 @@
+import { AtUri } from '@atproto/syntax'
 import {
   AuthRequiredError,
   InvalidRequestError,
@@ -6,7 +7,11 @@ import {
 } from '@atproto/xrpc-server'
 import type { AppContext } from '../../../../context.js'
 import { community } from '../../../../lexicons/index.js'
-import { parseSpaceRecordUri, parseSpaceUri, spaceUriOf } from '../space-uri.js'
+import {
+  isSpaceRecordUri,
+  spaceOfRecordUri,
+  spaceRecordAuthor,
+} from '../space-uri.js'
 import { canContributeToSpace, canViewCommunityPost } from '../tenant-gate.js'
 
 const PROJECTOR_ISSUERS = () =>
@@ -19,11 +24,8 @@ const PROJECTOR_ISSUERS = () =>
 
 const notificationCandidates = (record: Record<string, any>) => {
   const dids = new Set<string>()
-  const parent = record.reply?.parent?.uri
-  if (typeof parent === 'string') {
-    const parsed = parseSpaceRecordUri(parent)
-    if (parsed) dids.add(parsed.authorDid)
-  }
+  const parentAuthor = spaceRecordAuthor(record.reply?.parent?.uri)
+  if (parentAuthor) dids.add(parentAuthor)
   for (const facet of Array.isArray(record.facets) ? record.facets : []) {
     for (const feature of Array.isArray(facet?.features)
       ? facet.features
@@ -42,10 +44,8 @@ const notificationCandidates = (record: Record<string, any>) => {
       : record.embed?.$type === 'app.bsky.embed.recordWithMedia'
         ? record.embed.record?.record?.uri
         : undefined
-  if (typeof quoted === 'string') {
-    const parsed = parseSpaceRecordUri(quoted)
-    if (parsed) dids.add(parsed.authorDid)
-  }
+  const quotedAuthor = spaceRecordAuthor(quoted)
+  if (quotedAuthor) dids.add(quotedAuthor)
   return dids
 }
 
@@ -66,12 +66,10 @@ export const projectRecordsHandler =
     }
 
     for (const op of input.body.ops) {
-      const space = parseSpaceUri(op.space)
-      const record = parseSpaceRecordUri(op.uri)
+      const record = isSpaceRecordUri(op.uri) ? new AtUri(op.uri) : null
       if (
-        !space ||
         !record ||
-        spaceUriOf(record) !== op.space ||
+        spaceOfRecordUri(op.uri) !== op.space ||
         record.authorDid !== op.author ||
         record.collection !== op.collection
       ) {

@@ -2,8 +2,8 @@ import { describe, expect, test } from 'vitest'
 import { classifyNotificationDomain } from './domain.js'
 
 const publicPost = 'at://did:plc:alice/app.bsky.feed.post/3kpublic'
-const firstSpace = 'at://did:plc:tenant/space/community.blacksky.feed/first'
-const secondSpace = 'at://did:plc:tenant/space/community.blacksky.feed/second'
+const firstSpace = 'at:space/did:plc:tenant/community.blacksky.feed/first'
+const secondSpace = 'at:space/did:plc:tenant/community.blacksky.feed/second'
 const firstPost = `${firstSpace}/did:plc:alice/app.bsky.feed.post/3kfirst`
 const secondPost = `${secondSpace}/did:plc:alice/app.bsky.feed.post/3ksecond`
 
@@ -47,7 +47,7 @@ describe(classifyNotificationDomain, () => {
     {
       note: 'malformed space record',
       notification: {
-        uri: 'at://did:plc:tenant/space/community.blacksky.feed/first/broken',
+        uri: 'at:space/did:plc:tenant/community.blacksky.feed/first/broken',
       },
       expected: { type: 'invalid' },
     },

@@ -3,8 +3,8 @@ import { Secp256k1Keypair } from '@atproto/crypto'
 import { projectRecordsHandler } from '../../src/api/community/blacksky/space/projectRecords.js'
 import { clearTenantGateCaches } from '../../src/api/community/blacksky/tenant-gate.js'
 
-const spaceUri = 'at://did:plc:tenant/space/community.blacksky.feed/private'
-const otherSpaceUri = 'at://did:plc:tenant/space/community.blacksky.feed/other'
+const spaceUri = 'at:space/did:plc:tenant/community.blacksky.feed/private'
+const otherSpaceUri = 'at:space/did:plc:tenant/community.blacksky.feed/other'
 const author = 'did:plc:alice'
 const mentioned = 'did:plc:bob'
 const postUri = `${spaceUri}/${author}/app.bsky.feed.post/3kpost`
@@ -127,6 +127,13 @@ describe('space projection ingress', () => {
       op({ collection: 'app.bsky.feed.like' }),
     ],
     ['an unparseable uri', op({ uri: 'at://not-a-space-record' })],
+    [
+      'a retired at://{spaceDid}/space/... uri',
+      op({
+        space: 'at://did:plc:tenant/space/community.blacksky.feed/private',
+        uri: `at://did:plc:tenant/space/community.blacksky.feed/private/${author}/app.bsky.feed.post/3kpost`,
+      }),
+    ],
   ])('refuses %s and writes no row', async (_name, forged) => {
     stubNetwork({})
     await expect(project([forged])).rejects.toThrow(

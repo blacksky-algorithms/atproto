@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import getCommunityPostRoute from '../../src/api/community/blacksky/feed/getCommunityPost.js'
 import { clearTenantGateCaches } from '../../src/api/community/blacksky/tenant-gate.js'
 
-const SPACE = 'at://did:plc:tenant/space/community.blacksky.feed/private'
+const SPACE = 'at:space/did:plc:tenant/community.blacksky.feed/private'
 const POST = `${SPACE}/did:plc:alice/app.bsky.feed.post/3kpost`
 const VIEWER = 'did:plc:viewer'
 const MANAGING_APP_DID = 'did:web:feeds.example.com'

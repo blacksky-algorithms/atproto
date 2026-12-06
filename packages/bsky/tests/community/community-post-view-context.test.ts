@@ -6,7 +6,7 @@ vi.mock('../../src/api/community/blacksky/tenant-gate.js', () => ({
 }))
 
 const tenantSpace =
-  'at://did:plc:tenant/space/community.blacksky.feed/private-community'
+  'at:space/did:plc:tenant/community.blacksky.feed/private-community'
 
 describe(buildCommunityPostView, () => {
   let ctx: any
