@@ -1,5 +1,7 @@
 import assert from 'node:assert'
 import { randomInt } from 'node:crypto'
+import { Agent as HttpAgent } from 'node:http'
+import { Agent as HttpsAgent } from 'node:https'
 import {
   Code,
   ConnectError,
@@ -19,6 +21,11 @@ export * from './util.js'
 export type DataPlaneClient = PromiseClient<typeof Service>
 type HttpVersion = '1.1' | '2'
 const MAX_RETRIES = 3
+// An HTTP/1.1 call holds its own socket, and hydrating one page fans out to
+// hundreds of calls. Unbounded, that opens a connection per call at once,
+// overflows the dataplane's listen backlog and surfaces as ECONNRESET
+// (Code.Aborted); bounded, calls queue on reused keep-alive sockets.
+const HTTP1_MAX_SOCKETS = 64
 
 export const createDataPlaneClient = (
   hostList: HostList,
@@ -102,14 +109,26 @@ const createBaseClient = (
   opts: { httpVersion?: HttpVersion; rejectUnauthorized?: boolean },
 ): DataPlaneClient => {
   const { httpVersion = '2', rejectUnauthorized = true } = opts
-  const transport = createGrpcTransport({
+  const common = {
     baseUrl,
-    httpVersion,
     acceptCompression: [],
-    nodeOptions: { rejectUnauthorized },
     interceptors: [createRpcClientInterceptor(), callerInterceptor('appview')],
-  })
-  return createPromiseClient(Service, transport)
+  }
+  if (httpVersion === '2') {
+    const nodeOptions = { rejectUnauthorized }
+    return createPromiseClient(
+      Service,
+      createGrpcTransport({ ...common, httpVersion, nodeOptions }),
+    )
+  }
+  const agentOpts = { keepAlive: true, maxSockets: HTTP1_MAX_SOCKETS }
+  const agent = baseUrl.startsWith('https:')
+    ? new HttpsAgent({ ...agentOpts, rejectUnauthorized })
+    : new HttpAgent(agentOpts)
+  return createPromiseClient(
+    Service,
+    createGrpcTransport({ ...common, httpVersion, nodeOptions: { agent } }),
+  )
 }
 
 const getRemainingClients = (

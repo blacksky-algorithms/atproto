@@ -478,6 +478,28 @@ describe('space launch parity', () => {
       expect(outsider.unread.body).toEqual({ count: 0 })
     })
 
+    it('serves a 100-post community timeline and the next page without aborting', async () => {
+      asLegacyMembers()
+      members.add(bob)
+      for (let i = 0; i < 60; i++) {
+        await insertLegacy(alice, `legacy${i}`)
+      }
+      await project(
+        ...Array.from({ length: 60 }, (_, i) => post(carol, `space${i}`)),
+      )
+      const timeline = (limit: number) =>
+        xrpc(bob, 'community.blacksky.feed.getCommunityTimeline', {
+          limit: String(limit),
+        })
+
+      const full = await timeline(100)
+      const next = await timeline(30)
+      expect(full.status).toBe(200)
+      expect(full.body.feed).toHaveLength(100)
+      expect(next.status).toBe(200)
+      expect(next.body.feed).toHaveLength(30)
+    })
+
     it('keeps signed media on a space post read through getCommunityPost', async () => {
       const cfgValues = (network.bsky.ctx.cfg as any).cfg
       const saved = { ...cfgValues }
