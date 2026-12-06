@@ -282,6 +282,48 @@ describe('space moderation and self-delete', () => {
       expect(acornCalls()).toHaveLength(1)
     })
 
+    it('rejects an empty reasonType before calling Acorn Auth', async () => {
+      const uri = await projectPost(alice, 'reported')
+      members.add(bob)
+
+      const res = await xrpc(
+        bob,
+        'community.blacksky.moderation.createSpaceReport',
+        { subject: { uri }, reasonType: '' },
+      )
+
+      expect(res.status).toBe(400)
+      expect(requests).toEqual([])
+    })
+
+    it('forwards only contract fields to Acorn Auth', async () => {
+      const uri = await projectPost(alice, 'reported')
+      members.add(bob)
+      acornBody = { id: 7, status: 'open', createdAt: new Date().toISOString() }
+
+      const res = await xrpc(
+        bob,
+        'community.blacksky.moderation.createSpaceReport',
+        {
+          subject: { uri },
+          reasonType: REASON_SPAM,
+          spaceUri: OTHER,
+          reporterDid: alice,
+          status: 'closed',
+        },
+      )
+
+      expect(res.status).toBe(200)
+      expect(acornCalls()[0].body).toEqual({
+        spaceUri: SPACE,
+        subjectUri: uri,
+        subjectCid: CID,
+        authorDid: alice,
+        reporterDid: bob,
+        reasonType: REASON_SPAM,
+      })
+    })
+
     it('rejects legacy, bare space and missing subjects', async () => {
       members.add(bob)
       const legacy = await insertLegacy(alice, 'legacy')
@@ -365,6 +407,80 @@ describe('space moderation and self-delete', () => {
           negatedAt: expect.any(String),
         },
       ])
+    })
+
+    it('forwards only contract fields when the caller smuggles extra keys', async () => {
+      const uri = await projectPost(alice, 'labeled')
+      await grantPeerMod(bob)
+      acornBody = { uri: 'at:space/label', cid: CID, rkey: '3klabel' }
+
+      const res = await xrpc(bob, 'community.blacksky.moderation.applyLabel', {
+        subjectUri: uri,
+        subjectCid: CID,
+        val: 'spam',
+        exp: '2000-01-01T00:00:00.000Z',
+        space: OTHER,
+        actorDid: alice,
+      })
+
+      expect(res.status).toBe(200)
+      expect(acornCalls()[0].body).toEqual({
+        space: SPACE,
+        subjectUri: uri,
+        subjectCid: CID,
+        val: 'spam',
+        actorDid: bob,
+      })
+    })
+
+    it('keeps the label active when Acorn Auth refuses the delete', async () => {
+      const uri = await projectPost(alice, 'labeled')
+      await grantPeerMod(bob)
+      acornBody = { uri: 'at:space/label', cid: CID, rkey: '3klabel' }
+      await xrpc(bob, 'community.blacksky.moderation.applyLabel', {
+        subjectUri: uri,
+        subjectCid: CID,
+        val: 'spam',
+      })
+      acornStatus = 500
+
+      const res = await xrpc(bob, 'community.blacksky.moderation.removeLabel', {
+        subjectUri: uri,
+        val: 'spam',
+      })
+
+      expect(res.status).toBeGreaterThanOrEqual(500)
+      const { rows } = await db.pool.query(
+        'SELECT "negatedAt" FROM peer_mod_label WHERE "subjectUri" = $1',
+        [uri],
+      )
+      expect(rows).toEqual([{ negatedAt: null }])
+    })
+
+    it('never deletes a label for a caller who did not apply it or lacks the badge', async () => {
+      const uri = await projectPost(alice, 'labeled')
+      await grantPeerMod(bob)
+      await grantPeerMod(carol)
+      acornBody = { uri: 'at:space/label', cid: CID, rkey: '3klabel' }
+      await xrpc(bob, 'community.blacksky.moderation.applyLabel', {
+        subjectUri: uri,
+        subjectCid: CID,
+        val: 'spam',
+      })
+      const unlabel = (did: string) =>
+        xrpc(did, 'community.blacksky.moderation.removeLabel', {
+          subjectUri: uri,
+          val: 'spam',
+        })
+
+      await expect(unlabel(carol)).resolves.toMatchObject({
+        status: 400,
+        body: { error: 'LabelNotOwned' },
+      })
+      await expect(unlabel(alice)).resolves.toMatchObject({ status: 401 })
+      expect(acornCalls().filter((call) => call.method === 'DELETE')).toEqual(
+        [],
+      )
     })
 
     it('records nothing when Acorn Auth refuses the label', async () => {

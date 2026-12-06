@@ -58,7 +58,12 @@ export default function (server: Server, ctx: AppContext) {
       await assertLabelSubjectExists(ctx.dataplane, subjectUri)
 
       if (isSpaceRecordUri(subjectUri)) {
-        return applySpaceLabel(ctx, callerDid, { ...input.body, subjectUri })
+        return applySpaceLabel(ctx, callerDid, {
+          subjectUri,
+          subjectCid,
+          val,
+          reason,
+        })
       }
 
       // Ozone first, DB second — a failed Ozone call leaves no orphan row.

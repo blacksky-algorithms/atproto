@@ -16,7 +16,7 @@ const callAcornAuth = async (
   resource: 'space-reports' | 'space-labels',
   body: Record<string, unknown>,
 ): Promise<Record<string, unknown>> => {
-  const base = process.env.ACORN_AUTH_URL?.replace(/\/$/, '')
+  const base = process.env.ACORN_AUTH_URL?.replace(/\/+$/, '')
   const key = process.env.ACORN_AUTH_API_KEY
   if (!base || !key) {
     throw new UpstreamFailureError('Acorn Auth is not configured')
@@ -52,7 +52,15 @@ export const fileSpaceReport = async (report: {
     'POST',
     report.subjectUri,
     'space-reports',
-    { spaceUri: spaceOfRecordUri(report.subjectUri), ...report },
+    {
+      spaceUri: spaceOfRecordUri(report.subjectUri),
+      subjectUri: report.subjectUri,
+      subjectCid: report.subjectCid,
+      authorDid: report.authorDid,
+      reporterDid: report.reporterDid,
+      reasonType: report.reasonType,
+      reason: report.reason,
+    },
   )
   if (typeof id !== 'number' || !Number.isInteger(id)) {
     throw new UpstreamFailureError('Acorn Auth returned no report id')
@@ -74,7 +82,14 @@ export const writeSpaceLabel = async (label: {
     'POST',
     label.subjectUri,
     'space-labels',
-    { space: spaceOfRecordUri(label.subjectUri), ...label },
+    {
+      space: spaceOfRecordUri(label.subjectUri),
+      subjectUri: label.subjectUri,
+      subjectCid: label.subjectCid,
+      val: label.val,
+      actorDid: label.actorDid,
+      reason: label.reason,
+    },
   )
   if (typeof rkey !== 'string' || !rkey) {
     throw new UpstreamFailureError('Acorn Auth returned no label rkey')
@@ -91,6 +106,10 @@ export const deleteSpaceLabel = async (label: {
 }): Promise<void> => {
   await callAcornAuth('DELETE', label.subjectUri, 'space-labels', {
     space: spaceOfRecordUri(label.subjectUri),
-    ...label,
+    rkey: label.rkey,
+    subjectUri: label.subjectUri,
+    val: label.val,
+    actorDid: label.actorDid,
+    reason: label.reason,
   })
 }
