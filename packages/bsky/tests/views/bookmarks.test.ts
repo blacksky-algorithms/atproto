@@ -151,6 +151,18 @@ describe('appview bookmarks views', () => {
         AppBskyBookmarkCreateBookmark.UnsupportedCollectionError,
       )
     })
+
+    it('never stores a permissioned-space post', async () => {
+      const spacePost = {
+        uriStr: `at:space/did:plc:blacksky/community.blacksky.feed/blacksky/${alice}/app.bsky.feed.post/3kspace`,
+        cidStr: sc.posts[alice][0].ref.cidStr,
+      } as RecordRef
+      await expect(create(alice, spacePost)).rejects.toThrow(
+        AppBskyBookmarkCreateBookmark.UnsupportedCollectionError,
+      )
+      const { data } = await get(alice)
+      expect(data.bookmarks).toHaveLength(0)
+    })
   })
 
   describe('deletion', () => {
