@@ -2106,6 +2106,7 @@ service Service {
   rpc GetCommunityPostReplies(GetCommunityPostRepliesRequest) returns (GetCommunityPostRepliesResponse);
   rpc GetCommunityPostReplyCount(GetCommunityPostReplyCountRequest) returns (GetCommunityPostReplyCountResponse);
   rpc GetCommunityPostLikeCount(GetCommunityPostLikeCountRequest) returns (GetCommunityPostLikeCountResponse);
+  rpc GetCommunityPostRepostCount(GetCommunityPostRepostCountRequest) returns (GetCommunityPostRepostCountResponse);
   rpc GetCommunityPostQuoteCount(GetCommunityPostQuoteCountRequest) returns (GetCommunityPostQuoteCountResponse);
   rpc GetCommunityPostQuotes(GetCommunityPostQuotesRequest) returns (GetCommunityPostQuotesResponse);
   rpc GetCommunityPostViewerLike(GetCommunityPostViewerLikeRequest) returns (GetCommunityPostViewerLikeResponse);
@@ -2434,6 +2435,14 @@ message GetCommunityPostLikeCountRequest {
 }
 
 message GetCommunityPostLikeCountResponse {
+  int32 count = 1;
+}
+
+message GetCommunityPostRepostCountRequest {
+  string uri = 1;
+}
+
+message GetCommunityPostRepostCountResponse {
   int32 count = 1;
 }
 

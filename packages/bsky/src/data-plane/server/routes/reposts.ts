@@ -1,5 +1,6 @@
 import type { ServiceImpl } from '@connectrpc/connect'
 import { keyBy } from '@atproto/common'
+import { spaceOfRecordUri } from '../../../api/community/blacksky/space-uri.js'
 import type { Service } from '../../../proto/bsky_connect.js'
 import type { Database } from '../db/index.js'
 import { TimeCidKeyset, paginate } from '../db/pagination.js'
@@ -9,9 +10,11 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
     const { subject, cursor, limit } = req
     const { ref } = db.db.dynamic
 
+    const space = spaceOfRecordUri(subject?.uri)
     let builder = db.db
       .selectFrom('repost')
       .where('repost.subject', '=', subject?.uri ?? '')
+      .where('repost.space_uri', space ? '=' : 'is', space)
       .selectAll('repost')
 
     const keyset = new TimeCidKeyset(ref('repost.sortAt'), ref('repost.cid'))
@@ -37,10 +40,16 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
     const res = await db.db
       .selectFrom('repost')
       .where('creator', '=', actorDid)
-      .where(
-        'subject',
-        'in',
-        refs.map(({ uri }) => uri),
+      .where((eb) =>
+        eb.or(
+          refs.map(({ uri }) => {
+            const space = spaceOfRecordUri(uri)
+            return eb.and([
+              eb('subject', '=', uri),
+              eb('space_uri', space ? '=' : 'is', space),
+            ])
+          }),
+        ),
       )
       .selectAll()
       .execute()
@@ -56,6 +65,7 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
     let builder = db.db
       .selectFrom('repost')
       .where('repost.creator', '=', actorDid)
+      .where('repost.space_uri', 'is', null)
       .selectAll()
 
     const keyset = new TimeCidKeyset(ref('repost.sortAt'), ref('repost.cid'))

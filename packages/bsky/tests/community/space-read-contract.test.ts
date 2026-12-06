@@ -75,9 +75,9 @@ describe('private read contract', () => {
     expect(view.uri).toBe(POST_URI)
   })
 
-  it('drops the counters the builder cannot populate for a space post', () => {
+  it('keeps the space repost count and drops the bookmark count', () => {
     const view = toSpacePostView(builtPostView())
-    expect(view.repostCount).toBeUndefined()
+    expect(view.repostCount).toBe(0)
     expect(view.bookmarkCount).toBeUndefined()
   })
 

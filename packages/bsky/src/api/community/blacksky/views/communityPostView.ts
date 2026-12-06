@@ -284,6 +284,7 @@ type HelperCtx = {
     getCommunityPost: (...args: any[]) => any
     getCommunityPostReplyCount: (...args: any[]) => any
     getCommunityPostLikeCount: (...args: any[]) => any
+    getCommunityPostRepostCount: (...args: any[]) => any
     getCommunityPostQuoteCount: (...args: any[]) => any
     getCommunityPostViewerLike: (...args: any[]) => any
     getInteractionCounts: (...args: any[]) => any
@@ -317,6 +318,7 @@ export async function buildCommunityPostView(
   viewerDid?: string,
   replyDisabled?: boolean,
   preAuthorized?: PreAuthorizedSpaces,
+  revealTakendown = false,
 ): Promise<Record<string, unknown> | undefined> {
   if (
     !spaceIsPreAuthorized(post, preAuthorized) &&
@@ -431,10 +433,8 @@ export async function buildCommunityPostView(
       )
     }
   }
-  // Reposts exist only for stub posts: they are public app.bsky.feed.repost
-  // records, so the standard repost tables are the source of truth. Space
-  // posts have no repost path yet (D28) and keep reporting zero.
-  const repostsReadable = !post.spaceUri
+  // A stub post's reposts are public records counted in post_agg; a space
+  // post's are projected and counted within its own space.
   const [
     replyCountRes,
     likeCountRes,
@@ -454,17 +454,19 @@ export async function buildCommunityPostView(
         })
       : Promise.resolve({ likeUri: '' }),
     ctx.hydrator.label.getLabelsForSubjects([post.uri], labelers),
-    repostsReadable
-      ? ctx.dataplane.getInteractionCounts({ refs: [{ uri: post.uri }] })
-      : Promise.resolve({ reposts: [] }),
-    repostsReadable && viewerDid
+    post.spaceUri
+      ? ctx.dataplane
+          .getCommunityPostRepostCount({ uri: post.uri })
+          .then(({ count }) => ({ reposts: [count] }))
+      : ctx.dataplane.getInteractionCounts({ refs: [{ uri: post.uri }] }),
+    viewerDid
       ? ctx.dataplane.getRepostsByActorAndSubjects({
           actorDid: viewerDid,
           refs: [{ uri: post.uri }],
         })
       : Promise.resolve({ uris: [] }),
   ])
-  if (labelMap?.get(post.uri)?.isTakendown) return undefined
+  if (labelMap?.get(post.uri)?.isTakendown && !revealTakendown) return undefined
   const viewerState: Record<string, unknown> = {}
   if (viewerLikeRes.likeUri) viewerState.like = viewerLikeRes.likeUri
   if (viewerRepostRes.uris?.[0]) viewerState.repost = viewerRepostRes.uris[0]

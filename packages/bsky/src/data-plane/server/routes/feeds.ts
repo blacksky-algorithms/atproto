@@ -1,6 +1,7 @@
 import assert from 'node:assert'
 import { Code, ConnectError, type ServiceImpl } from '@connectrpc/connect'
 import { type SqlBool, sql } from 'kysely'
+import { blackskySpaceUri } from '../../../api/community/blacksky/space-uri.js'
 import { app } from '../../../lexicons/index.js'
 import type { Service } from '../../../proto/bsky_connect.js'
 import { FeedType } from '../../../proto/bsky_pb.js'
@@ -28,6 +29,16 @@ const VIDEO_EMBED_TYPES = [
   'app.bsky.embed.video',
   'community.blacksky.embed.video',
 ]
+
+// Legacy community posts and the Blacksky space's are one community on merged
+// surfaces; every other space stays off them. Each space row is still gated
+// per viewer when its view is built.
+const blackskyTier = (column: string) => {
+  const space = blackskySpaceUri()
+  return space
+    ? sql<SqlBool>`(${sql.ref(column)} IS NULL OR ${sql.ref(column)} = ${space})`
+    : sql<SqlBool>`${sql.ref(column)} IS NULL`
+}
 
 const embedTypeFilter = (types: string[]) =>
   sql<SqlBool>`("embed"->>'$type' = any(${sql.val(types)}::text[]) OR "embed"->'media'->>'$type' = any(${sql.val(types)}::text[]))`
@@ -255,7 +266,7 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
       )
     }
 
-    const [communityRows, subjectRows] = await Promise.all([
+    const [communityRows, subjectRows, spaceReposts] = await Promise.all([
       getCommunityTimelineRows(db, {
         actorDid,
         limit: fetchLimit,
@@ -267,16 +278,24 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
           .filter((row) => row.type === 'repost' && isStubPostUri(row.postUri))
           .map((row) => row.postUri),
       ),
+      getSpaceRepostTimelineEntries(db, {
+        actorDid,
+        limit: fetchLimit,
+        cursorClause,
+      }),
     ])
     const merged = mergeWithCommunityRows(
-      feedItems.map((row) => ({
-        sortAt: row.sortAt,
-        cid: row.cid,
-        item: feedItemFromRow(row),
-      })),
+      [
+        ...feedItems.map((row) => ({
+          sortAt: row.sortAt,
+          cid: row.cid,
+          item: feedItemFromRow(row),
+        })),
+        ...spaceReposts.entries,
+      ],
       communityRows,
       fetchLimit,
-      subjectRows,
+      [...subjectRows, ...spaceReposts.rows],
     )
     const page = keyset.page(merged.entries, limit)
     const pageUris = new Set(page.items.map((m) => m.item.uri))
@@ -475,7 +494,7 @@ const getCommunityTimelineRows = async (
     CROSS JOIN LATERAL (
       SELECT * FROM "community_post"
       WHERE "community_post"."creator" = member."subjectDid"
-        AND "community_post"."space_uri" IS NULL
+        AND ${blackskyTier('community_post.space_uri')}
         AND "community_post"."moderation_flagged_at" IS NULL
         ${cursorClause}
       ORDER BY "community_post"."sortAt" DESC, "community_post"."cid" DESC
@@ -505,7 +524,7 @@ const getCommunityAuthorRows = async (
     .selectFrom('community_post')
     .selectAll()
     .where('creator', '=', actorDid)
-    .where('space_uri', 'is', null)
+    .where(blackskyTier('space_uri'))
     .where('moderation_flagged_at', 'is', null)
 
   if (feedType === FeedType.POSTS_WITH_MEDIA) {
@@ -515,10 +534,12 @@ const getCommunityAuthorRows = async (
   } else if (feedType === FeedType.POSTS_NO_REPLIES) {
     builder = builder.where('replyParent', 'is', null)
   } else if (feedType === FeedType.POSTS_AND_AUTHOR_THREADS) {
+    const space = blackskySpaceUri()
     builder = builder.where((eb) =>
       eb.or([
         eb('replyParent', 'is', null),
         eb('replyRoot', 'like', `at://${actorDid}/%`),
+        ...(space ? [eb('replyRoot', 'like', `${space}/${actorDid}/%`)] : []),
       ]),
     )
   }
@@ -533,8 +554,8 @@ const getCommunityAuthorRows = async (
   return rows as unknown as CommunityQueryRow[]
 }
 
-// The community posts that repost feed items on a page point at. Only the
-// legacy Blacksky tier can be reposted, so rows in a space never qualify.
+// The community posts that public repost feed items on a page point at. A
+// public repost can only name a legacy post, so rows in a space never qualify.
 const getCommunitySubjectRows = async (
   db: Database,
   uris: string[],
@@ -548,6 +569,66 @@ const getCommunitySubjectRows = async (
     .where('moderation_flagged_at', 'is', null)
     .execute()
   return rows as unknown as CommunityQueryRow[]
+}
+
+// A public repost only ever counts when it names a stub post; a space repost's
+// subject was checked when it was projected.
+const publicStubOrBlackskyRepost = (alias: string) => {
+  const space = blackskySpaceUri()
+  const publicStub = sql`(${sql.ref(`${alias}.space_uri`)} IS NULL AND ${sql.ref(`${alias}.subject`)} LIKE ${STUB_POST_LIKE})`
+  return space
+    ? sql`(${publicStub} OR ${sql.ref(`${alias}.space_uri`)} = ${space})`
+    : publicStub
+}
+
+// Blacksky space reposts by the actor and the accounts they follow. Public
+// reposts reach the timeline through feed_item; space reposts never do.
+const getSpaceRepostTimelineEntries = async (
+  db: Database,
+  opts: {
+    actorDid: string
+    limit: number
+    cursorClause: ReturnType<typeof sql>
+  },
+): Promise<{ entries: MergeEntry[]; rows: CommunityQueryRow[] }> => {
+  const space = blackskySpaceUri()
+  if (!space) return { entries: [], rows: [] }
+  const { actorDid, limit, cursorClause } = opts
+  const res = await sql<
+    CommunityQueryRow & {
+      repostUri: string
+      repostCid: string
+      repostSortAt: string
+    }
+  >`
+    SELECT rp.uri AS "repostUri", rp.cid AS "repostCid", rp."sortAt" AS "repostSortAt", cp.*
+    FROM (
+      SELECT "subjectDid" FROM "follow" WHERE "creator" = ${actorDid}
+      UNION SELECT ${actorDid}
+    ) AS member
+    CROSS JOIN LATERAL (
+      SELECT * FROM repost
+      WHERE repost.creator = member."subjectDid"
+        AND repost.space_uri = ${space}
+        ${cursorClause}
+      ORDER BY repost."sortAt" DESC, repost.cid DESC
+      LIMIT ${limit}
+    ) AS rp
+    JOIN community_post cp
+      ON cp.uri = rp.subject
+      AND ${blackskyTier('cp.space_uri')}
+      AND cp.moderation_flagged_at IS NULL
+    ORDER BY rp."sortAt" DESC, rp.cid DESC
+    LIMIT ${limit}
+  `.execute(db.db)
+  return {
+    entries: res.rows.map((row) => ({
+      sortAt: row.repostSortAt,
+      cid: row.repostCid,
+      item: { uri: row.uri, repost: row.repostUri },
+    })),
+    rows: res.rows,
+  }
 }
 
 // The actor's reposts of community posts, as merge entries keyed by the
@@ -590,10 +671,10 @@ const getCommunityRepostEntries = async (
     FROM repost rp
     JOIN community_post cp
       ON cp.uri = rp.subject
-      AND cp.space_uri IS NULL
+      AND ${blackskyTier('cp.space_uri')}
       AND cp.moderation_flagged_at IS NULL
     WHERE rp.creator = ${actorDid}
-      AND rp.subject LIKE ${STUB_POST_LIKE}
+      AND ${publicStubOrBlackskyRepost('rp')}
       ${cursorClause}
     ORDER BY rp."sortAt" DESC, rp.cid DESC
     LIMIT ${limit}

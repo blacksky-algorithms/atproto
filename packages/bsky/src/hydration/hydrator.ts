@@ -1855,7 +1855,7 @@ export class Hydrator {
   async hydrateReposts(uris: AtUriString[], ctx: HydrateCtx) {
     const [reposts, profileState] = await Promise.all([
       this.feed.getReposts(uris, ctx.includeTakedowns),
-      this.hydrateProfiles(uris.map(didFromUri), ctx),
+      this.hydrateProfiles(uris.map(uriToAuthorDid), ctx),
     ])
     return mergeStates(profileState, { reposts, ctx })
   }

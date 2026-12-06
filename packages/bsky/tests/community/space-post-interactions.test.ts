@@ -265,6 +265,12 @@ describe('space post likes and quotes', () => {
     })
     ctx.dataplane.getCommunityPostReplyCount = vi.fn(async () => ({ count: 0 }))
     ctx.dataplane.getCommunityPostLikeCount = vi.fn(async () => ({ count: 0 }))
+    ctx.dataplane.getCommunityPostRepostCount = vi.fn(async () => ({
+      count: 0,
+    }))
+    ctx.dataplane.getRepostsByActorAndSubjects = vi.fn(async () => ({
+      uris: [''],
+    }))
     ctx.dataplane.getCommunityPostQuoteCount = vi.fn(async () => ({ count: 0 }))
     ctx.dataplane.getCommunityPostViewerLike = vi.fn(async () => ({
       likeUri: '',
@@ -327,6 +333,7 @@ describe('space post likes and quotes', () => {
       getCommunityPostQuotes: legacyQuotes,
       getCommunityPostReplyCount: vi.fn(async () => ({ count: 0 })),
       getCommunityPostLikeCount: vi.fn(async () => ({ count: 0 })),
+      getCommunityPostRepostCount: vi.fn(async () => ({ count: 0 })),
       getCommunityPostQuoteCount: vi.fn(async () => ({ count: 0 })),
       getCommunityPostViewerLike: vi.fn(async () => ({ likeUri: '' })),
       getInteractionCounts: vi.fn(async () => ({ reposts: [0] })),

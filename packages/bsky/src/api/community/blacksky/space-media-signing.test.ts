@@ -70,6 +70,69 @@ describe('space media signing', () => {
     ).toBe('n81rog6m1xwSPJxE_7rDqQOtsc5y5kRqgjs99W78US8')
   })
 
+  // Same key and inputs as rsky-video's media_signing.rs vector, with the
+  // at:space/ space URI the appview signs today.
+  it('matches the verifier test vector for an at:space/ space', () => {
+    expect(
+      signSpaceMedia(
+        'at:space/did:plc:spacehost123/community.blacksky.feed/blacksky',
+        'did:plc:author456',
+        'bafkreicrossrepovector',
+        1758067200,
+        'cross-repo-test-key',
+      ),
+    ).toBe('bvQ7uKPr5lWG6ljVK316UqkeV6XbeQU9_SX8KSYUkww')
+  })
+
+  it('signs both video embed types with a verifiable at:space/ signature', async () => {
+    const space = 'at:space/did:example:space/community.blacksky.feed/key'
+    const cfg = {
+      communityMediaSigningSecret: 'secret',
+      communityMediaSigningWindowSeconds: 100,
+      communityMediaBucketEndpoint: 'https://objects.example',
+      communityMediaBucketRegion: 'us-east-1',
+      communityMediaBucketName: 'blobs',
+      communityMediaBucketAccessKeyId: 'access',
+      communityMediaBucketSecretAccessKey: 'secret',
+    } as any
+    const builders = {
+      imgUriBuilder: {},
+      videoUriBuilder: {
+        playlist: ({ did, cid }: { did: string; cid: string }) =>
+          `https://video.example/${did}/${cid}/playlist.m3u8`,
+        thumbnail: ({ did, cid }: { did: string; cid: string }) =>
+          `https://video.example/${did}/${cid}/thumbnail.jpg`,
+      },
+    } as unknown as Parameters<typeof buildCommunityEmbedView>[0]
+    for (const $type of [
+      'app.bsky.embed.video',
+      'community.blacksky.embed.video',
+    ]) {
+      const view = await buildCommunityEmbedView(
+        builders,
+        'did:example:author',
+        { $type, video: { ref: { $link: 'bafyvideo' }, size: 10 } },
+        space,
+        cfg,
+      )
+      for (const signed of [view?.playlist, view?.thumbnail]) {
+        const url = new URL(signed as string)
+        expect(url.searchParams.get('space')).toBe(space)
+        expect(
+          verifySpaceMedia(
+            space,
+            'did:example:author',
+            'bafyvideo',
+            Number(url.searchParams.get('exp')),
+            url.searchParams.get('sig') ?? '',
+            undefined,
+            'secret',
+          ),
+        ).toBe(true)
+      }
+    }
+  })
+
   it('presigns deterministically within a window and changes across windows and keys', async () => {
     const cfg = {
       communityMediaSigningSecret: 'secret',

@@ -33,8 +33,16 @@ const recordAuthor = (uri: unknown): string | null => {
   return parsed.collection === LEGACY_POST_COLLECTION ? parsed.host : null
 }
 
-const notificationCandidates = (record: Record<string, any>) => {
+const notificationCandidates = (
+  collection: string,
+  record: Record<string, any>,
+) => {
   const dids = new Set<string>()
+  if (collection === 'app.bsky.feed.repost') {
+    const subjectAuthor = recordAuthor(record.subject?.uri)
+    if (subjectAuthor) dids.add(subjectAuthor)
+    return dids
+  }
   const parentAuthor = recordAuthor(record.reply?.parent?.uri)
   if (parentAuthor) dids.add(parentAuthor)
   for (const facet of Array.isArray(record.facets) ? record.facets : []) {
@@ -110,7 +118,7 @@ const allowedNotificationDids = async (
   op: ProjectionOp,
   projected: Record<string, any>,
 ) => {
-  const candidates = notificationCandidates(projected)
+  const candidates = notificationCandidates(op.collection, projected)
   candidates.delete(op.author)
   const allowed: string[] = []
   for (const did of candidates) {

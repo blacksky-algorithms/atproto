@@ -14,18 +14,10 @@
  * and private read paths.
  */
 
-import { isSpaceRecordUri } from '../space-uri.js'
-
 const DEFS = 'community.blacksky.feed.defs'
 
-/**
- * Fields the community view builder cannot populate: bookmarks have no
- * community store anywhere, and reposts of space records are deferred (D28),
- * so a space view drops `repostCount` rather than reporting a fake zero. A stub
- * post's reposts are ordinary public records, so its count is real and stays.
- */
+/** Bookmarks have no community store anywhere, so the count is dropped. */
 const UNPOPULATED = ['bookmarkCount'] as const
-const UNPOPULATED_IN_SPACE = ['repostCount'] as const
 
 const TYPE_MAP: Record<string, string> = {
   'app.bsky.feed.defs#postView': `${DEFS}#spacePostView`,
@@ -54,7 +46,6 @@ const convert = (value: unknown): unknown => {
   if (Array.isArray(value)) return value.map(convert)
   if (!isPlainObject(value)) return value
   const out: Json = {}
-  const inSpace = typeof value.uri === 'string' && isSpaceRecordUri(value.uri)
   for (const [key, entry] of Object.entries(value)) {
     if (entry === undefined) continue
     if (key === '$type' && typeof entry === 'string') {
@@ -62,9 +53,6 @@ const convert = (value: unknown): unknown => {
       continue
     }
     if ((UNPOPULATED as readonly string[]).includes(key)) continue
-    if (inSpace && (UNPOPULATED_IN_SPACE as readonly string[]).includes(key)) {
-      continue
-    }
     out[key] = convert(entry)
   }
   return out

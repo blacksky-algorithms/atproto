@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { verifySpaceMedia } from '../../src/api/community/blacksky/space-media-signing.js'
+import { canViewCommunityPost } from '../../src/api/community/blacksky/tenant-gate.js'
 import { buildCommunityPostView } from '../../src/api/community/blacksky/views/communityPostView.js'
 
 const hydrateCtx = { copy: () => ({}) }
@@ -38,6 +40,7 @@ describe(buildCommunityPostView, () => {
       dataplane: {
         getCommunityPostReplyCount: vi.fn().mockResolvedValue({ count: 0 }),
         getCommunityPostLikeCount: vi.fn().mockResolvedValue({ count: 0 }),
+        getCommunityPostRepostCount: vi.fn().mockResolvedValue({ count: 2 }),
         getCommunityPostQuoteCount: vi.fn().mockResolvedValue({ count: 0 }),
         getCommunityPostViewerLike: vi.fn().mockResolvedValue({ likeUri: '' }),
         getInteractionCounts: vi.fn().mockResolvedValue({ reposts: [3] }),
@@ -105,7 +108,7 @@ describe(buildCommunityPostView, () => {
     expect(ctx.dataplane.getRepostsByActorAndSubjects).not.toHaveBeenCalled()
   })
 
-  it('leaves a space post without a repost count or viewer repost', async () => {
+  it("counts a space post's reposts within its own space", async () => {
     const view = await buildCommunityPostView(
       ctx,
       hydrateCtx,
@@ -114,9 +117,85 @@ describe(buildCommunityPostView, () => {
       'did:plc:viewer',
     )
 
-    expect(view?.repostCount).toBe(0)
-    expect(view).not.toHaveProperty('viewer')
+    expect(view).toMatchObject({
+      repostCount: 2,
+      viewer: { repost: 'at://did:plc:viewer/app.bsky.feed.repost/3m2repost' },
+    })
+    expect(ctx.dataplane.getCommunityPostRepostCount).toHaveBeenCalledWith({
+      uri: row().uri,
+    })
     expect(ctx.dataplane.getInteractionCounts).not.toHaveBeenCalled()
-    expect(ctx.dataplane.getRepostsByActorAndSubjects).not.toHaveBeenCalled()
+  })
+
+  describe('video inside recordWithMedia', () => {
+    const videoRow = (spaceUri?: string) => ({
+      ...row(spaceUri),
+      embed: JSON.stringify({
+        $type: 'app.bsky.embed.recordWithMedia',
+        record: {
+          record: { uri: 'at://did:plc:x/app.bsky.feed.post/3k', cid: 'bafyq' },
+        },
+        media: {
+          $type: 'app.bsky.embed.video',
+          video: { ref: { $link: 'bafyvideo' }, size: 10 },
+        },
+      }),
+    })
+
+    beforeEach(() => {
+      ctx.views.videoUriBuilder = {
+        playlist: ({ did, cid }: any) =>
+          `https://video.example/${did}/${cid}/p.m3u8`,
+        thumbnail: ({ did, cid }: any) =>
+          `https://video.example/${did}/${cid}/t.jpg`,
+      }
+      ctx.cfg = {
+        communityMediaSigningSecret: 'secret',
+        communityMediaSigningWindowSeconds: 100,
+        communityMediaBucketEndpoint: 'https://objects.example',
+        communityMediaBucketRegion: 'us-east-1',
+        communityMediaBucketName: 'blobs',
+        communityMediaBucketAccessKeyId: 'access',
+        communityMediaBucketSecretAccessKey: 'secret',
+      }
+      ctx.dataplane.getCommunityPost = vi.fn().mockResolvedValue({})
+      ctx.hydrator.getPostsAndThreadgates = vi.fn()
+    })
+
+    it('signs the space video for a viewer of the space', async () => {
+      const view = await buildCommunityPostView(
+        ctx,
+        hydrateCtx,
+        videoRow(tenantSpace),
+        0,
+        'did:plc:viewer',
+      )
+      const media = (view?.embed as any)?.media
+      const url = new URL(media.playlist)
+      expect(
+        verifySpaceMedia(
+          tenantSpace,
+          'did:plc:author',
+          'bafyvideo',
+          Number(url.searchParams.get('exp')),
+          url.searchParams.get('sig') ?? '',
+          undefined,
+          'secret',
+        ),
+      ).toBe(true)
+    })
+
+    it('builds nothing, so signs nothing, for someone who cannot view it', async () => {
+      vi.mocked(canViewCommunityPost).mockResolvedValueOnce(false)
+      await expect(
+        buildCommunityPostView(
+          ctx,
+          hydrateCtx,
+          videoRow(tenantSpace),
+          0,
+          'did:plc:outsider',
+        ),
+      ).resolves.toBeUndefined()
+    })
   })
 })

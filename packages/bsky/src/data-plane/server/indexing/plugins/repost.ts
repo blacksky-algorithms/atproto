@@ -70,6 +70,7 @@ const findDuplicate = async (
     .selectFrom('repost')
     .where('creator', '=', uri.host)
     .where('subject', '=', obj.subject.uri)
+    .where('space_uri', 'is', null)
     .selectAll()
     .executeTakeFirst()
   return found ? new AtUri(found.uri) : null
@@ -151,6 +152,7 @@ const updateAggregates = async (db: DatabaseSchema, repost: IndexedRepost) => {
       repostCount: db
         .selectFrom('repost')
         .where('repost.subject', '=', repost.subject)
+        .where('repost.space_uri', 'is', null)
         .select(countAll.as('count')),
     })
     .onConflict((oc) =>

@@ -171,7 +171,7 @@ describe('Blacksky Only migration foundation', () => {
       expect(await storedUris()).toEqual([])
     })
 
-    it('ignores declared collections it does not project yet', async () => {
+    it('commits nothing when a co-batched gate record is malformed', async () => {
       const declared = (collection: string) => ({
         ...postOp(bob, `3k${collection.split('.').at(-1)}`),
         collection,
@@ -187,8 +187,12 @@ describe('Blacksky Only migration foundation', () => {
         declared('app.bsky.feed.threadgate'),
         declared('app.bsky.feed.postgate'),
       )
-      expect(res).toEqual({ rejected: '' })
-      expect(await storedUris()).toEqual([spaceRecordUri(alice, 'first')])
+      expect(res).toEqual({ rejected: 'InvalidRecord' })
+      expect(await storedUris()).toEqual([])
+      const { rows } = await db.pool.query(
+        'SELECT 1 FROM repost WHERE space_uri IS NOT NULL',
+      )
+      expect(rows).toEqual([])
     })
 
     it('commits nothing when a later op is in an unknown collection', async () => {

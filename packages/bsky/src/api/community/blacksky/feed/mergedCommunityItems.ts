@@ -6,7 +6,7 @@ import type {
   HydrationState,
 } from '../../../../hydration/hydrator.js'
 import type { app } from '../../../../lexicons/index.js'
-import { uriToDid } from '../../../../util/uris.js'
+import { uriToAuthorDid } from '../../../../util/uris.js'
 import { communityPostsEnabled, isCommunityUri } from '../membership-guard.js'
 import { spaceOfRecordUri } from '../space-uri.js'
 import {
@@ -188,8 +188,8 @@ export type RepostSurface = 'following' | 'profile'
 
 /**
  * Repost records plus the reposters' profiles and viewer state for the
- * community repost items on a merged page. Reposts of community posts are
- * ordinary public records, so the standard repost hydration serves them.
+ * community repost items on a merged page. Public reposts of stub posts and
+ * projected space reposts both live in the repost table.
  */
 export async function hydrateCommunityReposts(
   ctx: Pick<AppContext, 'hydrator'>,
@@ -224,7 +224,7 @@ export function communityRepostReason(
   if (!repostUri) return 'drop'
   const repost = state.reposts?.get(repostUri)
   if (!repost || repost.record.subject.uri !== item.post.uri) return 'drop'
-  const reposter = uriToDid(repostUri)
+  const reposter = uriToAuthorDid(repostUri)
   if (ctx.views.viewerBlockExists(reposter, state)) return 'drop'
   if (
     surface === 'following' &&

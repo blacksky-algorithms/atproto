@@ -1855,7 +1855,7 @@
     },
     "community.blacksky.feed.defs": {
       "uri": "file://../../lexicons/community/blacksky/feed/defs.json",
-      "cid": "bafyreidu2ovcqsbhb325llbkmg2b7mwf3anv573xnsymfaprjktpsyug2u"
+      "cid": "bafyreiduj35rfo6cezkgjkt44tkdxv6p4no6led5yui7h6qn4kfourcuga"
     },
     "community.blacksky.feed.deletePost": {
       "uri": "file://../../lexicons/community/blacksky/feed/deletePost.json",

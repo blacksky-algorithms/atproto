@@ -82,6 +82,7 @@ const makeCtx = () => ({
     getCommunityPost: vi.fn(async () => ({ post: post() })),
     getCommunityPostReplyCount: async () => ({ count: 0 }),
     getCommunityPostLikeCount: async () => ({ count: 0 }),
+    getCommunityPostRepostCount: async () => ({ count: 1 }),
     getCommunityPostQuoteCount: async () => ({ count: 0 }),
     getCommunityPostViewerLike: async () => ({ likeUri: '' }),
     getInteractionCounts: async () => ({ reposts: [4] }),
@@ -131,14 +132,16 @@ describe('getCommunityPost', () => {
     expect(calls.filter((url) => url.includes('checkAccess'))).toHaveLength(1)
   })
 
-  it('strips the repost fields from a space post', async () => {
+  it('serializes the space repost count and viewer repost of a space post', async () => {
     mockNetwork()
     const ctx = makeCtx()
 
     const res = await registerHandler(ctx)()
 
-    expect(res.body.post).not.toHaveProperty('repostCount')
-    expect(res.body.post).not.toHaveProperty('viewer')
+    expect(res.body.post).toMatchObject({
+      repostCount: 1,
+      viewer: { repost: `at://${VIEWER}/app.bsky.feed.repost/3krepost` },
+    })
   })
 
   it('serializes the repost count and viewer repost of a legacy post', async () => {

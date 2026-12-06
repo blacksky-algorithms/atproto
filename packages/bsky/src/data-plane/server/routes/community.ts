@@ -31,7 +31,7 @@ function extractQuotedCommunityUri(embedJson: string): string | null {
     const embed = JSON.parse(embedJson)
     const uri = embed?.record?.uri ?? embed?.record?.record?.uri ?? undefined
     return typeof uri === 'string' &&
-      uri.includes('/community.blacksky.feed.post/')
+      (uri.includes('/community.blacksky.feed.post/') || isSpaceRecordUri(uri))
       ? uri
       : null
   } catch {
@@ -151,8 +151,8 @@ async function replyRejection(
   return allowed ? null : 'ReplyNotAllowed'
 }
 
-// Legacy threadgates and postgates bind every reply and quote of a legacy
-// post, whether it arrives by direct submission or by space projection.
+// A post's threadgate and postgate, legacy or space, bind every reply and
+// quote of it, whether it arrives by direct submission or by space projection.
 async function interactionRejection(
   q: Queryable,
   post: {
@@ -181,7 +181,9 @@ async function interactionRejection(
   const disabled =
     Array.isArray(rules) &&
     rules.some(
-      (r: any) => r?.$type === 'community.blacksky.feed.postgate#disableRule',
+      (r: any) =>
+        r?.$type === 'community.blacksky.feed.postgate#disableRule' ||
+        r?.$type === 'app.bsky.feed.postgate#disableRule',
     )
   return disabled && post.creator !== quoted.creator
     ? 'EmbeddingDisabled'
@@ -586,6 +588,17 @@ export default (
       return { count }
     },
 
+    async getCommunityPostRepostCount(req) {
+      const { uri } = req
+      const space = spaceOfRecordUri(uri)
+      const res = await db.pool.query(
+        `SELECT COUNT(*) as count FROM repost
+         WHERE subject = $1 AND ${sameSpaceClause(space)}`,
+        space ? [uri, space] : [uri],
+      )
+      return { count: parseInt(res.rows[0]?.count ?? '0', 10) }
+    },
+
     async getCommunityPostQuoteCount(req) {
       const { uri } = req
       const space = spaceOfRecordUri(uri)
@@ -786,12 +799,12 @@ const projectRecord = (q: Queryable, op: ProjectionOp): Promise<string> => {
       return projectLabel(q, op)
     case 'community.blacksky.moderation.action':
       return projectModerationAction(q, op)
-    // Declared by the space type but not projected yet; ignoring them keeps a
-    // co-batched record from being rolled back with an unprojectable one.
     case 'app.bsky.feed.repost':
+      return projectRepost(q, op)
     case 'app.bsky.feed.threadgate':
+      return projectGate(q, op, '"threadgateAllow"', 'allow')
     case 'app.bsky.feed.postgate':
-      return Promise.resolve('')
+      return projectGate(q, op, '"embeddingRules"', 'embeddingRules')
     default:
       return Promise.resolve('UnknownCollection')
   }
@@ -903,6 +916,95 @@ async function projectLike(q: Queryable, op: ProjectionOp): Promise<string> {
       ],
     )
   }
+  return ''
+}
+
+// Only a post in the same space, or a legacy post from the Blacksky space,
+// can be reposted from a space; anything else is ignored, never surfaced.
+const repostableSubject = (op: ProjectionOp, subject: unknown): boolean => {
+  if (isSpaceRecordUri(subject)) {
+    return (
+      spaceOfRecordUri(subject) === op.spaceUri &&
+      new AtUri(subject).collection === 'app.bsky.feed.post'
+    )
+  }
+  return (
+    op.spaceUri === blackskySpaceUri() &&
+    typeof subject === 'string' &&
+    subject.startsWith('at://') &&
+    new AtUri(subject).collection === 'community.blacksky.feed.post'
+  )
+}
+
+async function projectRepost(q: Queryable, op: ProjectionOp): Promise<string> {
+  if (op.operation === 'delete') {
+    await q.query('DELETE FROM repost WHERE uri = $1 AND space_uri = $2', [
+      op.uri,
+      op.spaceUri,
+    ])
+    return ''
+  }
+  const record = parseJson(op.recordJson)
+  const subject = record?.subject?.uri
+  if (op.operation !== 'create' || typeof subject !== 'string') {
+    return 'InvalidRecord'
+  }
+  if (!repostableSubject(op, subject)) return ''
+  const createdAt = record.createdAt ?? new Date().toISOString()
+  const inserted = await q.query(
+    `INSERT INTO repost (uri, cid, creator, subject, "subjectCid", "createdAt", "indexedAt", space_uri)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT DO NOTHING`,
+    [
+      op.uri,
+      op.cid,
+      op.author,
+      subject,
+      record.subject?.cid ?? '',
+      createdAt,
+      new Date().toISOString(),
+      op.spaceUri,
+    ],
+  )
+  const recipient = authorOfUri(subject)
+  if (
+    inserted.rowCount &&
+    recipient &&
+    op.allowedNotificationDids.includes(recipient)
+  ) {
+    await q.query(
+      `INSERT INTO notification (did, author, "recordUri", "recordCid", reason, "reasonSubject", "sortAt")
+       VALUES ($1, $2, $3, $4, 'repost', $5, $6)
+       ON CONFLICT (did, "recordUri", reason) DO NOTHING`,
+      [recipient, op.author, op.uri, op.cid, subject, createdAt],
+    )
+  }
+  return ''
+}
+
+// A gate shares its post's rkey; one naming any other post is ignored. The
+// author's own delete always clears the gate, membership or not.
+async function projectGate(
+  q: Queryable,
+  op: ProjectionOp,
+  column: '"threadgateAllow"' | '"embeddingRules"',
+  rulesField: 'allow' | 'embeddingRules',
+): Promise<string> {
+  const postUri = `${op.spaceUri}/${op.author}/app.bsky.feed.post/${new AtUri(op.uri).rkey}`
+  let rules: string | null = null
+  if (op.operation !== 'delete') {
+    const record = parseJson(op.recordJson)
+    if (op.operation !== 'create' || typeof record?.post !== 'string') {
+      return 'InvalidRecord'
+    }
+    if (record.post !== postUri) return ''
+    const value = record[rulesField]
+    rules = Array.isArray(value) ? JSON.stringify(value) : null
+  }
+  await q.query(
+    `UPDATE community_post SET ${column} = $1
+     WHERE uri = $2 AND space_uri = $3 AND creator = $4`,
+    [rules, postUri, op.spaceUri, op.author],
+  )
   return ''
 }
 

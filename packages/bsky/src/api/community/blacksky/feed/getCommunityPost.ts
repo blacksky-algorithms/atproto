@@ -2,8 +2,24 @@ import { InvalidRequestError, type Server } from '@atproto/xrpc-server'
 import type { AppContext } from '../../../../context.js'
 import { community } from '../../../../lexicons/index.js'
 import { assertCommunityMembershipForUris } from '../membership-guard.js'
+import {
+  blackskySpaceLabelerDids,
+  blackskySpaceUri,
+  spaceOfRecordUri,
+} from '../space-uri.js'
 import { buildCommunityPostView } from '../views/communityPostView.js'
 import { toSpacePostView } from '../views/spaceViews.js'
+
+// The space's labelers review taken-down posts (appeals, negation), so they
+// alone still see a !takedown post here.
+const isSpaceLabeler = (uri: string, did: string) => {
+  const space = spaceOfRecordUri(uri)
+  return (
+    !!space &&
+    space === blackskySpaceUri() &&
+    blackskySpaceLabelerDids().includes(did)
+  )
+}
 
 export default function (server: Server, ctx: AppContext) {
   server.add(community.blacksky.feed.getCommunityPost, {
@@ -40,6 +56,7 @@ export default function (server: Server, ctx: AppContext) {
         requesterDid,
         undefined,
         new Set(allowedSpaceUris),
+        isSpaceLabeler(params.uri, requesterDid),
       )
       if (!post) {
         throw new InvalidRequestError('Post not found', 'PostNotFound')

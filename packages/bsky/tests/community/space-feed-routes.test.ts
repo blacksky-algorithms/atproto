@@ -162,6 +162,7 @@ const makeCtx = (posts: any[], space = SPACE) => ({
     getCommunityPost: vi.fn(async () => ({ post: undefined })),
     getCommunityPostReplyCount: async () => ({ count: 0 }),
     getCommunityPostLikeCount: async () => ({ count: 0 }),
+    getCommunityPostRepostCount: async () => ({ count: 0 }),
     getCommunityPostQuoteCount: async () => ({ count: 0 }),
     getCommunityPostViewerLike: async () => ({ likeUri: '' }),
     getInteractionCounts: async () => ({ reposts: [0] }),

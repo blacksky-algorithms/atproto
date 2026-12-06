@@ -100,3 +100,4 @@ export * as _20261103T000000003Z from './20260918T214110000Z-remove-priority-not
 export * as _20261116T120000000Z from './20261116T120000000Z-post-langs-tags-array.js'
 export * as _20261206T120000000Z from './20261206T120000000Z-add-community-post-space-sort-index.js'
 export * as _20261206T120100000Z from './20261206T120100000Z-add-space-label.js'
+export * as _20261207T120000000Z from './20261207T120000000Z-add-repost-space-uri.js'

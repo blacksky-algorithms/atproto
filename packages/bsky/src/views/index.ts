@@ -51,6 +51,7 @@ import {
   postUriToPostgateUri,
   postUriToThreadgateUri,
   safePinnedPost,
+  uriToAuthorDid,
   uriToDid,
   uriToDid as creatorFromUri,
 } from '../util/uris.js'
@@ -1306,7 +1307,7 @@ export class Views {
     repost: Repost,
     state: HydrationState,
   ): $Typed<ReasonRepost> | undefined {
-    const creatorDid = creatorFromUri(uri)
+    const creatorDid = uriToAuthorDid(uri)
     const creator = this.profileBasic(creatorDid, state)
     if (!creator) return
     return app.bsky.feed.defs.reasonRepost.$build({

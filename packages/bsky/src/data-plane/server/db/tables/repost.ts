@@ -14,6 +14,7 @@ export interface Repost {
   indexedAt: string
   sortAt: GeneratedAlways<string>
   takedownRef: string | null
+  space_uri: string | null
 }
 
 export type PartialDB = { [tableName]: Repost }

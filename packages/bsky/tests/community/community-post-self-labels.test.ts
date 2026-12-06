@@ -88,6 +88,7 @@ const makeCtx = (rows: Record<string, unknown>[]) => {
       checkCommunityReplyAllowed: vi.fn().mockResolvedValue({ allowed: true }),
       getCommunityPostReplyCount: vi.fn().mockResolvedValue({ count: 0 }),
       getCommunityPostLikeCount: vi.fn().mockResolvedValue({ count: 0 }),
+      getCommunityPostRepostCount: vi.fn().mockResolvedValue({ count: 0 }),
       getCommunityPostQuoteCount: vi.fn().mockResolvedValue({ count: 0 }),
       getCommunityPostViewerLike: vi.fn().mockResolvedValue({ likeUri: '' }),
       getInteractionCounts: vi.fn().mockResolvedValue({ reposts: [2] }),

@@ -3,14 +3,11 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 /**
- * Space rows must never reach a standard `app.bsky.*` surface.
+ * Only the Blacksky space may reach a standard `app.bsky.*` surface, and only
+ * a member's Following and profile feeds; every other space stays off them.
  *
- * They cannot do so lawfully — a standard `postView.uri` is `format: at-uri`
- * and a space record URI is not one — but the enforcement is a `space_uri IS
- * NULL` predicate in four data-plane queries, and a predicate is easy to drop
- * while refactoring. Interleaving private content into Home is a real future
- * product ask (it needs its own private query using the custom view family,
- * not a relaxed stock lexicon), so this pins the exclusion until that lands.
+ * The enforcement is a tier predicate in the data-plane queries, and a
+ * predicate is easy to widen or drop while refactoring, so this pins it.
  *
  * Asserted against the query source rather than a seeded database because the
  * failure being guarded against is textual: someone widening or deleting the
@@ -26,16 +23,13 @@ const read = (relative: string) =>
     'utf8',
   )
 
-describe('standard surfaces exclude space rows', () => {
+describe('standard surfaces carry only the Blacksky space', () => {
   const feeds = read('routes/feeds.ts')
   const community = read('routes/community.ts')
 
-  it('the merged timeline query filters space rows out', () => {
-    expect(feeds).toContain('"community_post"."space_uri" IS NULL')
-  })
-
-  it('the merged author-feed query filters space rows out', () => {
-    expect(feeds).toContain(".where('space_uri', 'is', null)")
+  it('the merged timeline and author-feed queries widen only to the Blacksky space', () => {
+    expect(feeds).toContain("${blackskyTier('community_post.space_uri')}")
+    expect(feeds).toContain(".where(blackskyTier('space_uri'))")
   })
 
   it('a non-member timeline never carries a repost of a community post', () => {
@@ -47,8 +41,9 @@ describe('standard surfaces exclude space rows', () => {
     )
   })
 
-  it('reposted community subjects are read from the null-space tier only', () => {
-    expect(feeds).toContain('AND cp.space_uri IS NULL')
+  it('reposts carry only legacy or Blacksky space subjects', () => {
+    expect(feeds).toContain("AND ${blackskyTier('cp.space_uri')}")
+    expect(feeds).toContain("AND ${publicStubOrBlackskyRepost('rp')}")
   })
 
   it('the community timeline and by-actor list widen only to the Blacksky space', () => {
