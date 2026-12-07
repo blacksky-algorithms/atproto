@@ -1,4 +1,5 @@
 import type { ServiceImpl } from '@connectrpc/connect'
+import { sql } from 'kysely'
 import { keyBy } from '@atproto/common'
 import type { Service } from '../../../proto/bsky_connect.js'
 import {
@@ -11,6 +12,7 @@ import { countAll } from '../db/util.js'
 
 const RSKY_GRAPH_URL = process.env.RSKY_GRAPH_URL || ''
 const RSKY_GRAPH_TIMEOUT_MS = Number(process.env.RSKY_GRAPH_TIMEOUT_MS || 80)
+const KNOWN_FOLLOWERS_SAMPLE_TIMEOUT_MS = 1000
 
 type RskyGraphFollowsFollowing = {
   results: Array<{ targetDid: string; dids: string[] }>
@@ -246,30 +248,36 @@ const getKnownFollowers = async (
   }
 }
 
-// Single self-JOIN for every subject at once. Ordering by the viewer's follow
-// cursor, newest first like the paginated query above, is served by
-// follow_creator_cursor_idx (creator, sortAt, cid) and keeps the sampled
-// known-followers list stable between runs.
+// The limit keeps the planner from flattening the lateral subquery, so every
+// (creator, subjectDid) pair is probed on the unique index whatever the row
+// estimates say. Ordering follows the viewer's follow cursor, newest first.
+// The work grows with the viewer's follow count and the caller stops waiting
+// long before the statement timeout, so the timeout only bounds wasted work.
 const getKnownFollowersBatch = async (
   db: Database,
   viewerDid: string,
   subjectDids: string[],
 ): Promise<Map<string, string[]>> => {
-  const rows = await db.db
-    .selectFrom('follow as viewer_follow')
-    .innerJoin('follow as target_follower', (join) =>
-      join
-        .onRef('target_follower.creator', '=', 'viewer_follow.subjectDid')
-        .on('target_follower.subjectDid', 'in', subjectDids),
-    )
-    .where('viewer_follow.creator', '=', viewerDid)
-    .select([
-      'target_follower.subjectDid as targetDid',
-      'viewer_follow.subjectDid as mutualDid',
-    ])
-    .orderBy('viewer_follow.sortAt', 'desc')
-    .orderBy('viewer_follow.cid', 'desc')
-    .execute()
+  const { rows } = await db.withStatementTimeout(
+    KNOWN_FOLLOWERS_SAMPLE_TIMEOUT_MS,
+    (txn) =>
+      sql<{ targetDid: string; mutualDid: string }>`
+    select
+      target.did as "targetDid",
+      viewer_follow."subjectDid" as "mutualDid"
+    from follow as viewer_follow
+    cross join unnest(${[...new Set(subjectDids)]}::varchar[]) as target(did)
+    cross join lateral (
+      select 1
+      from follow as target_follower
+      where target_follower.creator = viewer_follow."subjectDid"
+        and target_follower."subjectDid" = target.did
+      limit 1
+    ) as known
+    where viewer_follow.creator = ${viewerDid}
+    order by viewer_follow."sortAt" desc, viewer_follow.cid desc
+  `.execute(txn.db),
+  )
   const byTarget = new Map<string, string[]>()
   for (const row of rows) {
     const list = byTarget.get(row.targetDid) ?? []

@@ -32,6 +32,28 @@ describe('db', () => {
     await expect(tryKillConnection).rejects.toThrow()
   })
 
+  it('bounds statements run with a statement timeout.', async () => {
+    const statementTimeout = ({ db }: Database) =>
+      sql<{
+        value: string
+      }>`select current_setting('statement_timeout') as value`
+        .execute(db)
+        .then(({ rows }) => rows[0].value)
+
+    await expect(
+      db.withStatementTimeout(50, (txn) =>
+        sql`select pg_sleep(5)`.execute(txn.db),
+      ),
+    ).rejects.toMatchObject({ code: '57014' })
+    await expect(
+      db.withStatementTimeout(5000, async (txn) => {
+        txn.assertTransaction()
+        return statementTimeout(txn)
+      }),
+    ).resolves.toBe('5s')
+    await expect(statementTimeout(db)).resolves.toBe('0')
+  })
+
   it('handles pool errors without crashing.', async () => {
     const conn1 = await db.pool.connect()
     const conn2 = await db.pool.connect()
