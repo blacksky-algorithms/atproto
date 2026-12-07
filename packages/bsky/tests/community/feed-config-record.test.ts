@@ -46,7 +46,7 @@ describe('community feed config records', () => {
     await network?.close()
   })
 
-  it.fails('serves a community feed config record', async () => {
+  it('serves a community feed config record', async () => {
     const { data: created } = await sc.agent.com.atproto.repo.createRecord(
       {
         repo: community,

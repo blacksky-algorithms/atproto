@@ -2296,6 +2296,9 @@ message GetCommunityFeedConfigRequest {
 
 message GetCommunityFeedConfigResponse {
   string config_json = 1;
+  // The config record's CID, for serving the record itself
+  // (com.atproto.repo.getRecord). Empty when config_json is.
+  string cid = 2;
 }
 
 message GetCommunityPostRequest {

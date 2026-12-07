@@ -188,19 +188,21 @@ export default (
       try {
         feed = new AtUri(req.feedUri)
       } catch {
-        return { configJson: '' }
+        return { configJson: '', cid: '' }
       }
       if (feed.collection !== 'app.bsky.feed.generator' || !feed.rkey) {
-        return { configJson: '' }
+        return { configJson: '', cid: '' }
       }
       const configUri = `at://${feed.did}/community.blacksky.feed.config/${feed.rkey}`
       const row = await db.db
         .selectFrom('record')
-        .select(['json', 'takedownRef'])
+        .select(['json', 'cid', 'takedownRef'])
         .where('uri', '=', configUri)
         .executeTakeFirst()
+      const served = row && !row.takedownRef
       return {
-        configJson: row && !row.takedownRef ? row.json : '',
+        configJson: served ? row.json : '',
+        cid: served ? row.cid : '',
       }
     },
 

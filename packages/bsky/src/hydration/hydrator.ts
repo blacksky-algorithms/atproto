@@ -20,7 +20,15 @@ import type {
   FeatureGatesClient,
   ScopedFeatureGatesClient,
 } from '../feature-gates/index.js'
-import { app, chat, com, place, site, social } from '../lexicons/index.js'
+import {
+  app,
+  chat,
+  com,
+  community,
+  place,
+  site,
+  social,
+} from '../lexicons/index.js'
 import { hydrationLogger } from '../logger.js'
 import type {
   Bookmark as BookmarkLex,
@@ -2496,6 +2504,36 @@ export class Hydrator {
       }
 
       return recordInfo
+    } else if (collection === community.blacksky.feed.config.$type) {
+      return await this.getCommunityFeedConfigRecord(parsed)
+    }
+  }
+
+  /**
+   * A community feed's config record, which the appview indexes for its own
+   * feed routing (tenant-gate). A client reads it through the viewer's PDS,
+   * which forwards here for a repo it does not host, so without this a member
+   * on another PDS could not read the config of a feed they belong to.
+   */
+  private async getCommunityFeedConfigRecord(
+    uri: AtUri,
+  ): Promise<RecordInfo<community.blacksky.feed.config.Main> | undefined> {
+    const { configJson, cid } = await this.dataplane.getCommunityFeedConfig({
+      feedUri: `at://${uri.host}/app.bsky.feed.generator/${uri.rkey}`,
+    })
+    if (!configJson || !cid) return undefined
+    let record: community.blacksky.feed.config.Main
+    try {
+      record = JSON.parse(configJson)
+    } catch {
+      return undefined
+    }
+    return {
+      record,
+      cid,
+      sortedAt: new Date(0), // @NOTE not kept for configs; getRecord does not use it
+      indexedAt: new Date(0),
+      takedownRef: undefined, // @NOTE the dataplane withholds a taken-down config
     }
   }
 

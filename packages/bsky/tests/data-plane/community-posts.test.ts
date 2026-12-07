@@ -202,12 +202,13 @@ describe('community post tenant discriminator', () => {
     const routes = communityRoutes(db, undefined) as any
     await expect(routes.getCommunityFeedConfig({ feedUri })).resolves.toEqual({
       configJson: JSON.stringify(config),
+      cid: 'bafyconfig',
     })
     await expect(
       routes.getCommunityFeedConfig({
         feedUri: 'at://did:plc:tenant/app.bsky.feed.post/private',
       }),
-    ).resolves.toEqual({ configJson: '' })
+    ).resolves.toEqual({ configJson: '', cid: '' })
   })
 
   it('stores NULL for legacy writes and a space URI for space writes', async () => {
