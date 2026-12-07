@@ -276,7 +276,7 @@ const getKnownFollowersBatch = async (
     ) as known
     where viewer_follow.creator = ${viewerDid}
     order by viewer_follow."sortAt" desc, viewer_follow.cid desc
-  `.execute(txn),
+  `.execute(txn.db),
   )
   const byTarget = new Map<string, string[]>()
   for (const row of rows) {

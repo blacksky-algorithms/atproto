@@ -114,11 +114,11 @@ export class Database {
 
   async withStatementTimeout<T>(
     timeoutMs: number,
-    fn: (db: DatabaseSchema) => Promise<T>,
+    fn: (db: Database) => Promise<T>,
   ): Promise<T> {
-    return this.db.transaction().execute(async (txn) => {
+    return this.transaction(async (txn) => {
       await sql`select set_config('statement_timeout', ${String(timeoutMs)}, true)`.execute(
-        txn,
+        txn.db,
       )
       return fn(txn)
     })
