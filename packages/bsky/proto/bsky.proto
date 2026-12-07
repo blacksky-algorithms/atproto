@@ -2095,6 +2095,7 @@ service Service {
   // Community
   rpc CheckCommunityMembership(CheckCommunityMembershipRequest) returns (CheckCommunityMembershipResponse);
   rpc GetCommunityFeedConfig(GetCommunityFeedConfigRequest) returns (GetCommunityFeedConfigResponse);
+  rpc GetCommunityFeedConfigRecords(GetCommunityFeedConfigRecordsRequest) returns (GetCommunityFeedConfigRecordsResponse);
   rpc GetCommunityPost(GetCommunityPostRequest) returns (GetCommunityPostResponse);
   rpc GetCommunityPosts(GetCommunityPostsRequest) returns (GetCommunityPostsResponse);
   rpc GetCommunityFeedByActor(GetCommunityFeedByActorRequest) returns (GetCommunityFeedByActorResponse);
@@ -2296,9 +2297,16 @@ message GetCommunityFeedConfigRequest {
 
 message GetCommunityFeedConfigResponse {
   string config_json = 1;
-  // The config record's CID, for serving the record itself
-  // (com.atproto.repo.getRecord). Empty when config_json is.
-  string cid = 2;
+}
+
+// community.blacksky.feed.config records by URI, for
+// com.atproto.repo.getRecord (the routing read above is keyed by feed).
+message GetCommunityFeedConfigRecordsRequest {
+  repeated string uris = 1;
+}
+
+message GetCommunityFeedConfigRecordsResponse {
+  repeated Record records = 1;
 }
 
 message GetCommunityPostRequest {

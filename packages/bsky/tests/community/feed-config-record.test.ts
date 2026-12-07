@@ -111,7 +111,7 @@ describe('community feed config records', () => {
     })
 
     // As for every other collection: a moderator's read includes takedowns.
-    it.fails('is served to a moderator', async () => {
+    it('is served to a moderator', async () => {
       const { data } = await agent.com.atproto.repo.getRecord(
         { repo: community, collection: COLLECTION, rkey: 'takendown' },
         { headers: network.bsky.adminAuthHeaders() },

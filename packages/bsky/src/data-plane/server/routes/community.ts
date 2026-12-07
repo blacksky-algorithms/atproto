@@ -9,9 +9,11 @@ import {
   spaceOfRecordUri,
   spaceRecordAuthor,
 } from '../../../api/community/blacksky/space-uri.js'
+import { community } from '../../../lexicons/index.js'
 import type { Service } from '../../../proto/bsky_connect.js'
 import type { Database } from '../db/index.js'
 import { communityPostFromRow } from './community-util.js'
+import { getRecords } from './records.js'
 
 function parseJson(input: string): any | undefined {
   try {
@@ -183,26 +185,29 @@ export default (
       return { isMember }
     },
 
+    getCommunityFeedConfigRecords: getRecords(
+      db,
+      community.blacksky.feed.config,
+    ),
+
     async getCommunityFeedConfig(req) {
       let feed: AtUri
       try {
         feed = new AtUri(req.feedUri)
       } catch {
-        return { configJson: '', cid: '' }
+        return { configJson: '' }
       }
       if (feed.collection !== 'app.bsky.feed.generator' || !feed.rkey) {
-        return { configJson: '', cid: '' }
+        return { configJson: '' }
       }
       const configUri = `at://${feed.did}/community.blacksky.feed.config/${feed.rkey}`
       const row = await db.db
         .selectFrom('record')
-        .select(['json', 'cid', 'takedownRef'])
+        .select(['json', 'takedownRef'])
         .where('uri', '=', configUri)
         .executeTakeFirst()
-      const served = row && !row.takedownRef
       return {
-        configJson: served ? row.json : '',
-        cid: served ? row.cid : '',
+        configJson: row && !row.takedownRef ? row.json : '',
       }
     },
 
