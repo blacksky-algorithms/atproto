@@ -12,6 +12,7 @@ import { countAll } from '../db/util.js'
 
 const RSKY_GRAPH_URL = process.env.RSKY_GRAPH_URL || ''
 const RSKY_GRAPH_TIMEOUT_MS = Number(process.env.RSKY_GRAPH_TIMEOUT_MS || 80)
+const KNOWN_FOLLOWERS_SAMPLE_TIMEOUT_MS = 1000
 
 type RskyGraphFollowsFollowing = {
   results: Array<{ targetDid: string; dids: string[] }>
@@ -250,12 +251,17 @@ const getKnownFollowers = async (
 // The limit keeps the planner from flattening the lateral subquery, so every
 // (creator, subjectDid) pair is probed on the unique index whatever the row
 // estimates say. Ordering follows the viewer's follow cursor, newest first.
+// The work grows with the viewer's follow count and the caller stops waiting
+// long before the statement timeout, so the timeout only bounds wasted work.
 const getKnownFollowersBatch = async (
   db: Database,
   viewerDid: string,
   subjectDids: string[],
 ): Promise<Map<string, string[]>> => {
-  const { rows } = await sql<{ targetDid: string; mutualDid: string }>`
+  const { rows } = await db.withStatementTimeout(
+    KNOWN_FOLLOWERS_SAMPLE_TIMEOUT_MS,
+    (txn) =>
+      sql<{ targetDid: string; mutualDid: string }>`
     select
       target.did as "targetDid",
       viewer_follow."subjectDid" as "mutualDid"
@@ -270,7 +276,8 @@ const getKnownFollowersBatch = async (
     ) as known
     where viewer_follow.creator = ${viewerDid}
     order by viewer_follow."sortAt" desc, viewer_follow.cid desc
-  `.execute(db.db)
+  `.execute(txn),
+  )
   const byTarget = new Map<string, string[]>()
   for (const row of rows) {
     const list = byTarget.get(row.targetDid) ?? []
