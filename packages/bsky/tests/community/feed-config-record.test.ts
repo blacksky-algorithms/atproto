@@ -78,4 +78,46 @@ describe('community feed config records', () => {
       }),
     ).rejects.toThrow('Could not locate record')
   })
+
+  describe('a taken-down config', () => {
+    let created: { uri: string; cid: string }
+
+    beforeAll(async () => {
+      const res = await sc.agent.com.atproto.repo.createRecord(
+        {
+          repo: community,
+          collection: COLLECTION,
+          rkey: 'takendown',
+          record: config,
+          validate: false,
+        },
+        { headers: sc.getHeaders(community), encoding: 'application/json' },
+      )
+      created = res.data
+      await network.processAll()
+      await network.bsky.ctx.dataplane.takedownRecord({
+        recordUri: created.uri,
+      })
+    })
+
+    it('is withheld from an ordinary caller', async () => {
+      await expect(
+        agent.com.atproto.repo.getRecord({
+          repo: community,
+          collection: COLLECTION,
+          rkey: 'takendown',
+        }),
+      ).rejects.toThrow('Could not locate record')
+    })
+
+    // As for every other collection: a moderator's read includes takedowns.
+    it.fails('is served to a moderator', async () => {
+      const { data } = await agent.com.atproto.repo.getRecord(
+        { repo: community, collection: COLLECTION, rkey: 'takendown' },
+        { headers: network.bsky.adminAuthHeaders() },
+      )
+      expect(data.cid).toEqual(created.cid)
+      expect(data.value).toEqual(config)
+    })
+  })
 })
