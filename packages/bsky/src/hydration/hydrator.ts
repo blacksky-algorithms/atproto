@@ -20,7 +20,15 @@ import type {
   FeatureGatesClient,
   ScopedFeatureGatesClient,
 } from '../feature-gates/index.js'
-import { app, chat, com, place, site, social } from '../lexicons/index.js'
+import {
+  app,
+  chat,
+  com,
+  community,
+  place,
+  site,
+  social,
+} from '../lexicons/index.js'
 import { hydrationLogger } from '../logger.js'
 import type {
   Bookmark as BookmarkLex,
@@ -122,6 +130,7 @@ import {
   mergeMaps,
   mergeNestedMaps,
   parseDate,
+  parseRecord,
   urisByCollection,
 } from './util.js'
 
@@ -2496,7 +2505,42 @@ export class Hydrator {
       }
 
       return recordInfo
+    } else if (collection === community.blacksky.feed.config.$type) {
+      return (
+        (await this.getCommunityFeedConfigs([uri], includeTakedowns)).get(
+          uri,
+        ) ?? undefined
+      )
     }
+  }
+
+  /**
+   * Community feed config records, which the appview indexes for its own feed
+   * routing (tenant-gate). A client reads one through the viewer's PDS, which
+   * forwards here for a repo it does not host, so a member on another PDS
+   * finds the config of a feed they belong to.
+   */
+  async getCommunityFeedConfigs(
+    uris: AtUriString[],
+    includeTakedowns = false,
+  ): Promise<
+    HydrationMap<AtUriString, RecordInfo<community.blacksky.feed.config.Main>>
+  > {
+    const map = new HydrationMap<
+      AtUriString,
+      RecordInfo<community.blacksky.feed.config.Main>
+    >()
+    if (!uris.length) return map
+    const res = await this.dataplane.getCommunityFeedConfigRecords({ uris })
+    for (let i = 0; i < uris.length; i++) {
+      const record = parseRecord(
+        community.blacksky.feed.config.main,
+        res.records[i],
+        includeTakedowns,
+      )
+      map.set(uris[i], record ?? null)
+    }
+    return map
   }
 
   async createContext<

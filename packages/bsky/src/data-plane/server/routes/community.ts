@@ -9,9 +9,11 @@ import {
   spaceOfRecordUri,
   spaceRecordAuthor,
 } from '../../../api/community/blacksky/space-uri.js'
+import { community } from '../../../lexicons/index.js'
 import type { Service } from '../../../proto/bsky_connect.js'
 import type { Database } from '../db/index.js'
 import { communityPostFromRow } from './community-util.js'
+import { getRecords } from './records.js'
 
 function parseJson(input: string): any | undefined {
   try {
@@ -182,6 +184,11 @@ export default (
 
       return { isMember }
     },
+
+    getCommunityFeedConfigRecords: getRecords(
+      db,
+      community.blacksky.feed.config,
+    ),
 
     async getCommunityFeedConfig(req) {
       let feed: AtUri
