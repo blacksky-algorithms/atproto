@@ -36,6 +36,7 @@ describe('20261215T120000000Z-rewrite-alpha-space-uris-to-beta', () => {
     await db.pool.query('DELETE FROM "like"')
     await db.pool.query('DELETE FROM repost')
     await db.pool.query('DELETE FROM space_label')
+    await db.pool.query('DELETE FROM notification')
   })
 
   afterAll(async () => {
@@ -62,9 +63,13 @@ describe('20261215T120000000Z-rewrite-alpha-space-uris-to-beta', () => {
       'mod1',
     )
 
-    // Partial-cutover duplicate: BOTH Alpha and Beta rows exist for dup1
+    // Partial-cutover duplicate: BOTH Alpha (flagged) and Beta (unflagged) rows exist for dup1
     const alphaDupPost = alphaUri(ALICE, 'app.bsky.feed.post', 'dup1')
     const betaDupPost = betaUri(ALICE, 'app.bsky.feed.post', 'dup1')
+
+    // Alpha post with recordWithMedia quote embed
+    const alphaMediaQuote = alphaUri(BOB, 'app.bsky.feed.post', 'quote_media1')
+    const betaMediaQuote = betaUri(BOB, 'app.bsky.feed.post', 'quote_media1')
 
     // Native Beta post + legacy public post (space_uri IS NULL)
     const nativeBetaPost = betaUri(
@@ -74,23 +79,43 @@ describe('20261215T120000000Z-rewrite-alpha-space-uris-to-beta', () => {
       OTHER_BETA_SPACE,
     )
     const legacyPublicPost = `at://${ALICE}/community.blacksky.feed.post/legacy1`
+    const publicPost = `at://${BOB}/app.bsky.feed.post/pubpost1`
+
+    const recordEmbedAlpha = JSON.stringify({
+      $type: 'app.bsky.embed.record',
+      record: { uri: alphaRoot, cid: 'bafyroot' },
+    })
+    const mediaEmbedAlpha = JSON.stringify({
+      $type: 'app.bsky.embed.recordWithMedia',
+      record: {
+        $type: 'app.bsky.embed.record',
+        record: { uri: alphaRoot, cid: 'bafyroot' },
+      },
+      media: { $type: 'app.bsky.embed.images', images: [] },
+    })
+    const publicQuoteEmbed = JSON.stringify({
+      $type: 'app.bsky.embed.record',
+      record: { uri: publicPost, cid: 'bafypub' },
+    })
 
     await db.pool.query(
       `INSERT INTO community_post
-        (uri, cid, rkey, creator, text, "replyRoot", "replyParent", "createdAt", "indexedAt", space_uri, moderation_flagged_at, moderation_flagged_by)
+        (uri, cid, rkey, creator, text, "replyRoot", "replyParent", embed, "createdAt", "indexedAt", space_uri, moderation_flagged_at, moderation_flagged_by)
        VALUES
-        ($1, 'bafyroot', 'root1', $8, 'alpha root', NULL, NULL, $10, $10, $11, NULL, NULL),
-        ($2, 'bafyreply', 'reply1', $9, 'alpha reply', $1, $1, $10, $10, $11, $10, $3),
-        ($4, 'bafydup_old', 'dup1', $8, 'stale alpha dup', NULL, NULL, $10, $10, $11, NULL, NULL),
-        ($5, 'bafydup_new', 'dup1', $8, 'canonical beta dup', NULL, NULL, $10, $10, $12, NULL, NULL),
-        ($6, 'bafynative', 'native1', $8, 'native beta', NULL, NULL, $10, $10, $13, NULL, NULL),
-        ($7, 'bafylegacy', 'legacy1', $8, 'legacy public', NULL, NULL, $10, $10, NULL, NULL, NULL)`,
+        ($1, 'bafyroot', 'root1', $9, 'alpha root', NULL, NULL, NULL, $11, $11, $12, NULL, NULL),
+        ($2, 'bafyreply', 'reply1', $10, $15, $1, $1, $16::jsonb, $11, $11, $12, $11, $3),
+        ($4, 'bafydup_old', 'dup1', $9, 'stale alpha dup', NULL, NULL, NULL, $11, $11, $12, $11, $3),
+        ($5, 'bafydup_new', 'dup1', $9, 'canonical beta dup', NULL, NULL, NULL, $11, $11, $13, NULL, NULL),
+        ($6, 'bafyqmedia', 'quote_media1', $10, 'media quote', NULL, NULL, $17::jsonb, $11, $11, $12, NULL, NULL),
+        ($7, 'bafynative', 'native1', $9, 'native beta', NULL, NULL, $18::jsonb, $11, $11, $14, NULL, NULL),
+        ($8, 'bafylegacy', 'legacy1', $9, 'legacy public', NULL, NULL, NULL, $11, $11, NULL, NULL, NULL)`,
       [
         alphaRoot,
         alphaReply,
         alphaModAction,
         alphaDupPost,
         betaDupPost,
+        alphaMediaQuote,
         nativeBetaPost,
         legacyPublicPost,
         ALICE,
@@ -99,6 +124,10 @@ describe('20261215T120000000Z-rewrite-alpha-space-uris-to-beta', () => {
         ALPHA_SPACE,
         BETA_SPACE,
         OTHER_BETA_SPACE,
+        `alpha reply mentioning ${alphaRoot} in text`,
+        recordEmbedAlpha,
+        mediaEmbedAlpha,
+        publicQuoteEmbed,
       ],
     )
 
@@ -108,7 +137,6 @@ describe('20261215T120000000Z-rewrite-alpha-space-uris-to-beta', () => {
     const alphaDupLike = alphaUri(ALICE, 'app.bsky.feed.like', 'duplike_old')
     const betaDupLike = betaUri(ALICE, 'app.bsky.feed.like', 'duplike_new')
     const publicLike = `at://${ALICE}/app.bsky.feed.like/publike1`
-    const publicPost = `at://${BOB}/app.bsky.feed.post/pubpost1`
 
     await db.pool.query(
       `INSERT INTO "like" (uri, cid, creator, subject, "subjectCid", "createdAt", "indexedAt", space_uri)
@@ -137,35 +165,94 @@ describe('20261215T120000000Z-rewrite-alpha-space-uris-to-beta', () => {
     // --- 3. repost (includes unique (creator, subject) conflict case + public repost) ---
     const alphaRepost = alphaUri(BOB, 'app.bsky.feed.repost', 'rep1')
     const betaRepost = betaUri(BOB, 'app.bsky.feed.repost', 'rep1')
+    const alphaDupRepost = alphaUri(ALICE, 'app.bsky.feed.repost', 'duprep_old')
+    const betaDupRepost = alphaUri(
+      ALICE,
+      'app.bsky.feed.repost',
+      'duprep_new',
+    ).replace(ALPHA_SPACE, BETA_SPACE)
     const publicRepost = `at://${ALICE}/app.bsky.feed.repost/pubrep1`
     await db.pool.query(
       `INSERT INTO repost (uri, cid, creator, subject, "subjectCid", "createdAt", "indexedAt", space_uri)
        VALUES
-        ($1, 'bafyrep1', $4, $5, 'bafyroot', $6, $6, $7),
-        ($2, 'bafypubrep', $3, $8, 'bafypub', $6, $6, NULL)`,
+        ($1, 'bafyrep1', $6, $7, 'bafyroot', $10, $10, $11),
+        ($2, 'bafyduprep_old', $5, $8, 'bafydup_old', $10, $10, $11),
+        ($3, 'bafyduprep_new', $5, $9, 'bafydup_new', $10, $10, $12),
+        ($4, 'bafypubrep', $5, $13, 'bafypub', $10, $10, NULL)`,
       [
         alphaRepost,
+        alphaDupRepost,
+        betaDupRepost,
         publicRepost,
         ALICE,
         BOB,
         alphaRoot,
+        alphaDupPost,
+        betaDupPost,
         now,
         ALPHA_SPACE,
+        BETA_SPACE,
         publicPost,
       ],
     )
 
-    // --- 4. space_label ---
+    // --- 4. space_label (includes duplicate conflict case) ---
     const alphaLabelRec = alphaUri(
       AUTHORITY,
       'com.atproto.label.record',
       'lbl1',
     )
     const betaLabelRec = betaUri(AUTHORITY, 'com.atproto.label.record', 'lbl1')
+    const alphaDupLabel = alphaUri(
+      AUTHORITY,
+      'com.atproto.label.record',
+      'lbldup',
+    )
+    const betaDupLabel = betaUri(
+      AUTHORITY,
+      'com.atproto.label.record',
+      'lbldup',
+    )
     await db.pool.query(
       `INSERT INTO space_label (record_uri, space_uri, src, uri, cid, val, cts, exp)
-       VALUES ($1, $2, $3, $4, 'bafyroot', 'spam', $5, NULL)`,
-      [alphaLabelRec, ALPHA_SPACE, AUTHORITY, alphaRoot, now],
+       VALUES
+        ($1, $4, $6, $7, 'bafyroot', 'spam', $9, NULL),
+        ($2, $4, $6, $7, 'bafyroot', 'old_val', $9, NULL),
+        ($3, $5, $6, $8, 'bafyroot', 'new_val', $9, NULL)`,
+      [
+        alphaLabelRec,
+        alphaDupLabel,
+        betaDupLabel,
+        ALPHA_SPACE,
+        BETA_SPACE,
+        AUTHORITY,
+        alphaRoot,
+        betaRoot,
+        now,
+      ],
+    )
+
+    // --- 5. notification (reply, repost, duplicate pair, and untouched public notification) ---
+    await db.pool.query(
+      `INSERT INTO notification (did, author, "recordUri", "recordCid", reason, "reasonSubject", "sortAt")
+       VALUES
+        ($1, $2, $3, 'bafyreply', 'reply', $4, $10),
+        ($1, $2, $5, 'bafyrep1', 'repost', $4, $10),
+        ($2, $1, $6, 'bafydup_old', 'mention', $6, $10),
+        ($2, $1, $7, 'bafydup_new', 'mention', $7, $10),
+        ($1, $2, $8, 'bafypub', 'reply', $9, $10)`,
+      [
+        ALICE,
+        BOB,
+        alphaReply,
+        alphaRoot,
+        alphaRepost,
+        alphaDupPost,
+        betaDupPost,
+        publicPost,
+        legacyPublicPost,
+        now,
+      ],
     )
 
     // Run migration TWICE to verify full idempotency
@@ -175,11 +262,11 @@ describe('20261215T120000000Z-rewrite-alpha-space-uris-to-beta', () => {
 
     // Assert community_post results
     const posts = await db.pool.query(
-      `SELECT uri, text, space_uri, "replyRoot", "replyParent", moderation_flagged_by
+      `SELECT uri, text, space_uri, "replyRoot", "replyParent", embed, moderation_flagged_at, moderation_flagged_by
        FROM community_post ORDER BY uri`,
     )
     const byUri = new Map(posts.rows.map((r) => [r.uri, r]))
-    expect(byUri.size).toBe(5)
+    expect(byUri.size).toBe(6)
     expect(byUri.get(betaRoot)).toMatchObject({
       uri: betaRoot,
       space_uri: BETA_SPACE,
@@ -188,19 +275,41 @@ describe('20261215T120000000Z-rewrite-alpha-space-uris-to-beta', () => {
     expect(byUri.get(betaReply)).toMatchObject({
       uri: betaReply,
       space_uri: BETA_SPACE,
+      text: `alpha reply mentioning ${alphaRoot} in text`,
       replyRoot: betaRoot,
       replyParent: betaRoot,
       moderation_flagged_by: betaModAction,
+      embed: {
+        $type: 'app.bsky.embed.record',
+        record: { uri: betaRoot, cid: 'bafyroot' },
+      },
+    })
+    expect(byUri.get(betaMediaQuote)).toMatchObject({
+      uri: betaMediaQuote,
+      space_uri: BETA_SPACE,
+      embed: {
+        $type: 'app.bsky.embed.recordWithMedia',
+        record: {
+          $type: 'app.bsky.embed.record',
+          record: { uri: betaRoot, cid: 'bafyroot' },
+        },
+      },
     })
     expect(byUri.get(betaDupPost)).toMatchObject({
       uri: betaDupPost,
       space_uri: BETA_SPACE,
       text: 'canonical beta dup',
+      moderation_flagged_at: now,
+      moderation_flagged_by: betaModAction,
     })
     expect(byUri.get(nativeBetaPost)).toMatchObject({
       uri: nativeBetaPost,
       space_uri: OTHER_BETA_SPACE,
       text: 'native beta',
+      embed: {
+        $type: 'app.bsky.embed.record',
+        record: { uri: publicPost, cid: 'bafypub' },
+      },
     })
     expect(byUri.get(legacyPublicPost)).toMatchObject({
       uri: legacyPublicPost,
@@ -235,10 +344,15 @@ describe('20261215T120000000Z-rewrite-alpha-space-uris-to-beta', () => {
       `SELECT uri, subject, space_uri FROM repost ORDER BY uri`,
     )
     const repostsByUri = new Map(reposts.rows.map((r) => [r.uri, r]))
-    expect(repostsByUri.size).toBe(2)
+    expect(repostsByUri.size).toBe(3)
     expect(repostsByUri.get(betaRepost)).toMatchObject({
       uri: betaRepost,
       subject: betaRoot,
+      space_uri: BETA_SPACE,
+    })
+    expect(repostsByUri.get(betaDupRepost)).toMatchObject({
+      uri: betaDupRepost,
+      subject: betaDupPost,
       space_uri: BETA_SPACE,
     })
     expect(repostsByUri.get(publicRepost)).toMatchObject({
@@ -249,13 +363,51 @@ describe('20261215T120000000Z-rewrite-alpha-space-uris-to-beta', () => {
 
     // Assert space_label results
     const labels = await db.pool.query(
-      `SELECT record_uri, space_uri, uri FROM space_label`,
+      `SELECT record_uri, space_uri, uri, val FROM space_label ORDER BY record_uri`,
     )
     expect(labels.rows).toEqual([
       {
         record_uri: betaLabelRec,
         space_uri: BETA_SPACE,
         uri: betaRoot,
+        val: 'spam',
+      },
+      {
+        record_uri: betaDupLabel,
+        space_uri: BETA_SPACE,
+        uri: betaRoot,
+        val: 'new_val',
+      },
+    ])
+
+    // Assert notification results
+    const notifs = await db.pool.query(
+      `SELECT did, "recordUri", reason, "reasonSubject" FROM notification ORDER BY "recordUri", reason`,
+    )
+    expect(notifs.rows).toEqual([
+      {
+        did: ALICE,
+        recordUri: publicPost,
+        reason: 'reply',
+        reasonSubject: legacyPublicPost,
+      },
+      {
+        did: BOB,
+        recordUri: betaDupPost,
+        reason: 'mention',
+        reasonSubject: betaDupPost,
+      },
+      {
+        did: ALICE,
+        recordUri: betaReply,
+        reason: 'reply',
+        reasonSubject: betaRoot,
+      },
+      {
+        did: ALICE,
+        recordUri: betaRepost,
+        reason: 'repost',
+        reasonSubject: betaRoot,
       },
     ])
   })
