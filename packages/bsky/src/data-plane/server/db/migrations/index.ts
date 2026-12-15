@@ -101,3 +101,4 @@ export * as _20261116T120000000Z from './20261116T120000000Z-post-langs-tags-arr
 export * as _20261206T120000000Z from './20261206T120000000Z-add-community-post-space-sort-index.js'
 export * as _20261206T120100000Z from './20261206T120100000Z-add-space-label.js'
 export * as _20261207T120000000Z from './20261207T120000000Z-add-repost-space-uri.js'
+export * as _20261215T120000000Z from './20261215T120000000Z-rewrite-alpha-space-uris-to-beta.js'
