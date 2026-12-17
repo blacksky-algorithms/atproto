@@ -6,6 +6,7 @@ import type * as actorState from './tables/actor-state.js'
 import type * as actorSync from './tables/actor-sync.js'
 import type * as actor from './tables/actor.js'
 import type * as algo from './tables/algo.js'
+import type * as audience from './tables/audience.js'
 import type * as blobTakedown from './tables/blob-takedown.js'
 import type * as bookmark from './tables/bookmark.js'
 import type * as calendarEvent from './tables/calendar-event.js'
@@ -41,6 +42,7 @@ import type * as quote from './tables/quote.js'
 import type * as record from './tables/record.js'
 import type * as referenceListOptOut from './tables/reference-list-opt-out.js'
 import type * as repost from './tables/repost.js'
+import type * as space from './tables/space.js'
 import type * as starterPack from './tables/starter-pack.js'
 import type * as subscription from './tables/subscription.js'
 import type * as suggestedFeed from './tables/suggested-feed.js'
@@ -101,6 +103,8 @@ export type DatabaseSchemaType = duplicateRecord.PartialDB &
   peerModLabel.PartialDB &
   actorBadge.PartialDB &
   calendarEvent.PartialDB &
-  calendarRsvp.PartialDB
+  calendarRsvp.PartialDB &
+  space.PartialDB &
+  audience.PartialDB
 
 export type DatabaseSchema = Kysely<DatabaseSchemaType>
