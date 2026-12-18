@@ -464,15 +464,19 @@ export class FeedHydrator {
   async getLikes(
     uris: AtUriString[],
     includeTakedowns = false,
+    audience?: AudienceReads,
   ): Promise<Likes> {
     const map: Likes = new HydrationMap()
     if (!uris.length) return map
 
-    const res = await this.dataplane.getLikeRecords({ uris })
+    const [res] = await Promise.all([
+      this.dataplane.getLikeRecords({ uris }),
+      audience?.load(uris),
+    ])
     for (let i = 0; i < uris.length; i++) {
       const record = parseRecord(
         app.bsky.feed.like.main,
-        res.records[i],
+        audience?.get(uris[i])?.record ?? res.records[i],
         includeTakedowns,
       )
       map.set(uris[i], record ?? null)

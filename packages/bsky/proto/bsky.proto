@@ -2137,6 +2137,7 @@ service Service {
   rpc SetAudienceQuoteDetached(SetAudienceQuoteDetachedRequest) returns (SetAudienceQuoteDetachedResponse);
   rpc GetAudienceRecords(GetAudienceRecordsRequest) returns (GetAudienceRecordsResponse);
   rpc GetAudienceThread(GetAudienceThreadRequest) returns (GetThreadResponse);
+  rpc GetAudienceEngagement(GetAudienceEngagementRequest) returns (GetAudienceEngagementResponse);
 }
 
 
@@ -2419,6 +2420,21 @@ message AudienceRecord {
 
 message GetAudienceRecordsResponse {
   repeated AudienceRecord records = 1;
+}
+
+// Who liked or reposted a post in an audience space, as far as `viewer_did`
+// may see.
+message GetAudienceEngagementRequest {
+  string subject_uri = 1;
+  string viewer_did = 2;
+  bool reposts = 3;
+  int32 limit = 4;
+  string cursor = 5;
+}
+
+message GetAudienceEngagementResponse {
+  repeated string uris = 1;
+  string cursor = 2;
 }
 
 message GetAudienceThreadRequest {

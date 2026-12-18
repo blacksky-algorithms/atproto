@@ -1839,7 +1839,7 @@ export class Hydrator {
     ctx: HydrateCtx,
   ): Promise<HydrationState> {
     const [likes, profileState] = await Promise.all([
-      this.feed.getLikes(uris, ctx.includeTakedowns),
+      this.feed.getLikes(uris, ctx.includeTakedowns, ctx.audience),
       this.hydrateProfiles(uris.map(didFromUri), ctx),
     ])
 
@@ -1868,7 +1868,7 @@ export class Hydrator {
   //     - list basic
   async hydrateReposts(uris: AtUriString[], ctx: HydrateCtx) {
     const [reposts, profileState] = await Promise.all([
-      this.feed.getReposts(uris, ctx.includeTakedowns),
+      this.feed.getReposts(uris, ctx.includeTakedowns, ctx.audience),
       this.hydrateProfiles(uris.map(didFromUri), ctx),
     ])
     return mergeStates(profileState, { reposts, ctx })

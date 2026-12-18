@@ -7,6 +7,7 @@ import {
 } from '@atproto/syntax'
 import { InvalidRequestError, type Server } from '@atproto/xrpc-server'
 import type { AppContext } from '../../../../context.js'
+import { engagementUris } from '../../../../hydration/audience.js'
 import type {
   HydrateCtx,
   HydrationState,
@@ -17,6 +18,7 @@ import { app } from '../../../../lexicons/index.js'
 import { type RulesFnInput, createPipeline } from '../../../../pipeline.js'
 import { uriToDid as creatorFromUri } from '../../../../util/uris.js'
 import type { Views } from '../../../../views/index.js'
+import { wantsAudiences } from '../../../community/blacksky/audience/util.js'
 import { assertCommunityMembershipForUris } from '../../../community/blacksky/membership-guard.js'
 import { clearlyBadCursor, fillPage, resHeaders } from '../../../util.js'
 
@@ -35,6 +37,7 @@ export default function (server: Server, ctx: AppContext) {
         viewer,
         includeTakedowns,
         skipViewerBlocks,
+        audiences: wantsAudiences(req, viewer),
       })
       const result = await fillPage({
         cursor: params.cursor,
@@ -68,11 +71,16 @@ const skeleton = async (inputs: {
       'Cursor appear to be out of date, please try reloading.',
     )
   }
-  const likesRes = await ctx.hydrator.dataplane.getLikesBySubjectSorted({
-    subject: { uri: params.uri, cid: params.cid },
-    cursor: params.cursor,
-    limit: params.limit,
-  })
+  const likesRes = await engagementUris(
+    ctx.hydrator.dataplane,
+    'likes',
+    {
+      subject: { uri: params.uri, cid: params.cid },
+      cursor: params.cursor,
+      limit: params.limit,
+    },
+    params.hydrateCtx.audience,
+  )
   return {
     authorDid,
     likes: likesRes.uris as AtUriString[],

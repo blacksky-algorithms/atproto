@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { TID, cidForCbor } from '@atproto/common'
 import { type SeedClient, TestNetwork } from '@atproto/dev-env'
 import type { AtUriString, DidString, HandleString } from '@atproto/syntax'
+import { engagementUris } from '../../src/hydration/audience.js'
 import { FeedType } from '../../src/proto/bsky_pb.js'
 
 const TYPE = 'community.blacksky.audience'
@@ -15,6 +16,8 @@ const GET_THREAD_V2 = 'app.bsky.unspecced.getPostThreadV2'
 const GET_THREAD_OTHER = 'app.bsky.unspecced.getPostThreadOtherV2'
 const GET_TIMELINE = 'app.bsky.feed.getTimeline'
 const GET_AUTHOR_FEED = 'app.bsky.feed.getAuthorFeed'
+const GET_LIKES = 'app.bsky.feed.getLikes'
+const GET_REPOSTED_BY = 'app.bsky.feed.getRepostedBy'
 const BLOB = 'bafkreibjfgx2gprinfvicegelk5kosd6y2frmqpqzwqkg7usac74l3t2v4'
 
 const NAMES = [
@@ -225,6 +228,60 @@ describe('reading audience spaces', () => {
         below,
       })
     ).uris
+
+  // Who the API names, then who the data plane lists, newest first.
+  const engaged = async (
+    kind: 'likes' | 'reposts',
+    who: Name | null,
+    uri: string,
+    params: Record<string, string | number> = {},
+    optIn: string | null = '1',
+  ) => {
+    const res = await call(
+      who,
+      kind === 'likes' ? GET_LIKES : GET_REPOSTED_BY,
+      { uri, limit: 100, ...opted(optIn), ...params },
+    )
+    expect(res.status).toBe(200)
+    const actors: Body[] =
+      kind === 'likes'
+        ? res.body.likes.map((like: Body) => like.actor)
+        : res.body.repostedBy
+    return {
+      dids: actors.map((actor) => actor.did as string),
+      cursor: res.body.cursor as string | undefined,
+    }
+  }
+
+  const engagedRows = async (
+    kind: 'likes' | 'reposts',
+    who: Name,
+    subjectUri: string,
+  ) => {
+    const res = await network.bsky.ctx.dataplane.getAudienceEngagement({
+      subjectUri,
+      viewerDid: did[who],
+      reposts: kind === 'reposts',
+      limit: 100,
+    })
+    return res.uris.map((uri) => uri.split('/')[4])
+  }
+
+  const both = async (
+    kind: 'likes' | 'reposts',
+    who: Name,
+    uri: string,
+    expected: Name[],
+  ) => {
+    const dids = expected.map((name) => did[name])
+    expect((await engaged(kind, who, uri)).dids, `${kind} for ${who}`).toEqual(
+      dids,
+    )
+    expect(
+      await engagedRows(kind, who, uri),
+      `${kind} rows for ${who}`,
+    ).toEqual(dids)
+  }
 
   const listed = { timeline: true, authorFeed: true }
   const unlisted = { timeline: false, authorFeed: false }
@@ -496,6 +553,8 @@ describe('reading audience spaces', () => {
     bobRepost = await engage('space_repost', aliceSpace, 'bob', 34, p.a1)
     frankRepost = await engage('space_repost', aliceSpace, 'frank', 35, p.a1)
     await engage('space_repost', aliceSpace, 'bob', 39, p.f1)
+    await engage('space_like', aliceSpace, 'frank', 33.2, p.f1)
+    await engage('space_like', aliceSpace, 'bob', 33.4, p.f1)
   })
 
   afterAll(async () => {
@@ -780,6 +839,201 @@ describe('reading audience spaces', () => {
     })
   })
 
+  describe('who liked and reposted a post', () => {
+    it('is listed for a mutual, newest first.', async () => {
+      for (const who of ['bob', 'eve', 'alice'] as const) {
+        await both('likes', who, p.a1.uri, ['frank', 'eve', 'bob'])
+        await both('reposts', who, p.a1.uri, ['frank', 'bob'])
+      }
+      await both('likes', 'eve', p.f1.uri, ['bob', 'frank'])
+      await both('likes', 'bob', p.a5.uri, [])
+    })
+
+    it('is listed in pages.', async () => {
+      const first = await engaged('likes', 'bob', p.a1.uri, { limit: 2 })
+      expect(first.dids).toEqual([did.frank, did.eve])
+      const second = await engaged('likes', 'bob', p.a1.uri, {
+        limit: 2,
+        cursor: first.cursor!,
+      })
+      expect(second.dids).toEqual([did.bob])
+      expect(second.cursor).toBeUndefined()
+      const dataplane = network.bsky.ctx.dataplane
+      const page = await dataplane.getAudienceEngagement({
+        subjectUri: p.a1.uri,
+        viewerDid: did.bob,
+        limit: 1,
+      })
+      const next = await dataplane.getAudienceEngagement({
+        subjectUri: p.a1.uri,
+        viewerDid: did.bob,
+        limit: 5,
+        cursor: page.cursor,
+      })
+      expect(page.uris).toHaveLength(1)
+      expect(
+        [...page.uris, ...next.uris].map((uri) => uri.split('/')[4]),
+      ).toEqual([did.frank, did.eve, did.bob])
+      expect(next.cursor).toBe('')
+    })
+
+    it('lists likes that are alike in all but their writer.', async () => {
+      const db = network.bsky.db.db
+      const before = await db
+        .selectFrom('space_like')
+        .where('subject', '=', p.a1.uri)
+        .select(['uri', 'cid', 'createdAt'])
+        .execute()
+      const uris = before.map((like) => like.uri)
+      const { cid, createdAt } = before[0]
+      const odd = `${aliceSpace}/${did.bob}/${LIKE}/a__b`
+      const subject = { uri: p.a1.uri, cid: p.a1.cid }
+      const indexedAt = new Date().toISOString()
+      await db
+        .updateTable('space_like')
+        .set({ cid, createdAt })
+        .where('uri', 'in', uris)
+        .execute()
+      await db
+        .updateTable('space_record')
+        .set({ cid })
+        .where('uri', 'in', uris)
+        .execute()
+      await db
+        .insertInto('space_record')
+        .values({
+          uri: odd,
+          cid,
+          spaceUri: aliceSpace,
+          did: did.bob,
+          collection: LIKE,
+          rkey: 'a__b',
+          rev: TID.nextStr(),
+          json: JSON.stringify({ $type: LIKE, subject, createdAt }),
+          source: 'did:web:syncer.test',
+          indexedAt,
+        })
+        .execute()
+      await db
+        .insertInto('space_like')
+        .values({
+          uri: odd,
+          cid,
+          spaceUri: aliceSpace,
+          creator: did.bob,
+          subject: p.a1.uri,
+          subjectCid: p.a1.cid,
+          createdAt,
+          indexedAt,
+        })
+        .execute()
+      try {
+        const seen: string[] = []
+        let cursor: string | undefined
+        do {
+          const page = await engaged('likes', 'bob', p.a1.uri, {
+            limit: 1,
+            ...(cursor ? { cursor } : {}),
+          })
+          seen.push(...page.dids)
+          cursor = page.cursor
+        } while (cursor && seen.length < 10)
+        expect(seen.sort()).toEqual(
+          [did.bob, did.bob, did.eve, did.frank].sort(),
+        )
+        const rows = await network.bsky.ctx.dataplane.getAudienceEngagement({
+          subjectUri: p.a1.uri,
+          viewerDid: did.bob,
+          limit: 10,
+        })
+        expect(rows.uris).toEqual([...uris, odd].sort().reverse())
+      } finally {
+        for (const table of ['space_like', 'space_record'] as const) {
+          await db.deleteFrom(table).where('uri', '=', odd).execute()
+        }
+        for (const like of before) {
+          await db
+            .updateTable('space_like')
+            .set({ cid: like.cid, createdAt: like.createdAt })
+            .where('uri', '=', like.uri)
+            .execute()
+          await db
+            .updateTable('space_record')
+            .set({ cid: like.cid })
+            .where('uri', '=', like.uri)
+            .execute()
+        }
+      }
+    })
+
+    it('is listed for nobody else.', async () => {
+      for (const who of ['carol', 'dan', 'hal'] as const) {
+        await both('likes', who, p.a1.uri, [])
+        await both('reposts', who, p.a1.uri, [])
+      }
+      expect((await engaged('likes', null, p.a1.uri)).dids).toEqual([])
+      expect((await engaged('reposts', null, p.a1.uri)).dids).toEqual([])
+      const missing = `${aliceSpace}/${did.alice}/${POST}/${TID.nextStr()}`
+      const answer = async (uri: string) => {
+        const res = await call('carol', GET_LIKES, { uri, audiences: '1' })
+        return JSON.stringify(res).replaceAll(uri, 'URI')
+      }
+      expect(await answer(p.a1.uri)).toBe(await answer(missing))
+    })
+
+    it('is listed only when audiences were asked for.', async () => {
+      for (const optIn of [null, 'true']) {
+        expect(
+          (await engaged('likes', 'bob', p.a1.uri, {}, optIn)).dids,
+        ).toEqual([])
+        expect(
+          (await engaged('reposts', 'bob', p.a1.uri, {}, optIn)).dids,
+        ).toEqual([])
+      }
+      actingAs = true
+      try {
+        expect((await engaged('likes', 'bob', p.a1.uri)).dids).toEqual([])
+        expect((await engaged('reposts', 'bob', p.a1.uri)).dids).toEqual([])
+      } finally {
+        actingAs = false
+      }
+      const hydrator = network.bsky.ctx.hydrator
+      const labelers = { dids: [], redact: new Set<DidString>() }
+      const subject = { subject: { uri: p.a1.uri }, limit: 10 }
+      for (const audiences of [false, true]) {
+        const ctx = await hydrator.createContext({
+          viewer: did.bob,
+          labelers,
+          audiences,
+        })
+        for (const kind of ['likes', 'reposts'] as const) {
+          const found = await engagementUris(
+            hydrator.dataplane,
+            kind,
+            subject,
+            ctx.audience,
+          )
+          expect(found.uris.length > 0).toBe(audiences)
+        }
+      }
+    })
+
+    it('leaves the lists of a public post as they were.', async () => {
+      await sc.like(did.dan, sc.posts[did.hal][0].ref)
+      await sc.repost(did.dan, sc.posts[did.hal][0].ref)
+      await network.processAll()
+      const uri = sc.posts[did.hal][0].ref.uriStr
+      for (const optIn of [null, '1']) {
+        expect((await engaged('likes', 'hal', uri, {}, optIn)).dids).toEqual([
+          did.dan,
+        ])
+        expect((await engaged('reposts', 'hal', uri, {}, optIn)).dids).toEqual([
+          did.dan,
+        ])
+      }
+    })
+  })
+
   describe('what a post carries', () => {
     it('never gets a public link to its picture.', async () => {
       const res = await call('bob', GET_POSTS, {
@@ -1049,6 +1303,10 @@ describe('reading audience spaces', () => {
         'repost',
       )
       expect((await thread('bob', p.a5.uri)).body.thread.replies).toEqual([])
+      for (const who of ['bob', 'alice', 'gina'] as const) {
+        await both('likes', who, p.a5.uri, [])
+        await both('reposts', who, p.a5.uri, [])
+      }
       expect(inSpaces(feedUris(await timeline('alice')))).not.toContain(
         `repost:${p.a5.uri}`,
       )
@@ -1150,6 +1408,8 @@ describe('reading audience spaces', () => {
       expect(await inRows('bob', p.loose, 'hal')).toEqual(unlisted)
       expect(await inRows('hal', p.loose, 'hal')).toEqual(unlisted)
       expect(await threadUris('hal', p.loose.uri)).toEqual([])
+      await engage('space_like', looseSpace, 'hal', 29, p.loose)
+      await both('likes', 'hal', p.loose.uri, [])
     })
   })
 
@@ -1189,7 +1449,10 @@ describe('reading audience spaces', () => {
         expect(forBob?.likeCount).toBe(2)
         expect(forBob?.viewer).not.toHaveProperty('like')
         expect(forBob?.viewer.repost).toBe(bobRepost.uri)
+        await both('likes', 'eve', p.a1.uri, ['frank', 'eve'])
+        await both('likes', 'bob', p.a1.uri, ['frank', 'eve'])
       })
+      await both('likes', 'eve', p.a1.uri, ['frank', 'eve', 'bob'])
       expect((await getPost('bob', p.a1.uri))?.viewer.like).toBe(bobLike.uri)
     })
 
@@ -1206,6 +1469,7 @@ describe('reading audience spaces', () => {
         const forBob = await getPost('bob', p.a1.uri)
         expect(forBob?.repostCount).toBe(1)
         expect(forBob?.viewer).not.toHaveProperty('repost')
+        await both('reposts', 'eve', p.a1.uri, ['frank'])
         const feed = await timeline('alice')
         expect(
           (feed.feed as Body[])
@@ -1231,19 +1495,28 @@ describe('reading audience spaces', () => {
         ).toEqual([`repost:${p.f1.uri}`, p.b2.uri, p.b1.uri])
         expect(await inRows('alice', p.a1, 'bob')).toEqual(unlisted)
         expect(await inRows('bob', p.a1, 'bob')).toEqual(unlisted)
+        await both('likes', 'bob', p.a1.uri, [])
+        await both('reposts', 'alice', p.a1.uri, [])
       })
       expect(await inRows('alice', p.a1, 'bob')).toEqual(listed)
     })
 
     it('hides a whole space taken down.', async () => {
+      await engage('space_like', ginaSpace, 'alice', 41, p.g1)
+      await both('likes', 'gina', p.g1.uri, ['alice'])
       await takedown(ginaSpace, async () => {
+        await both('likes', 'gina', p.g1.uri, [])
+        await both('likes', 'alice', p.g1.uri, [])
         expect(await seenOn('alice', p.g1, 'gina')).toEqual(nowhere)
         expect(await seenOn('gina', p.g1, 'gina')).toEqual(nowhere)
         expect(await seenOn('bob', p.a1, 'alice')).toEqual(everywhere())
         expect(await inRows('alice', p.g1, 'gina')).toEqual(unlisted)
         expect(await inRows('gina', p.g1, 'gina')).toEqual(unlisted)
         expect(await threadUris('gina', p.g1.uri)).toEqual([])
+        await both('reposts', 'alice', p.g1.uri, [])
       })
+      // A repost made in another space is not a repost of it.
+      await both('reposts', 'alice', p.g1.uri, [])
       expect(await seenOn('alice', p.g1, 'gina')).toEqual(everywhere())
     })
   })
@@ -1299,6 +1572,9 @@ describe('reading audience spaces', () => {
       expect(await inRows('frank', p.a1, 'alice')).toEqual(unlisted)
       expect(await inRows('frank', p.a1, 'frank')).toEqual(unlisted)
       expect(await threadUris('frank', p.a1.uri)).toEqual([])
+      await both('likes', 'frank', p.a1.uri, [])
+      await both('reposts', 'frank', p.a1.uri, [])
+      await both('likes', 'frank', p.f1.uri, ['frank'])
     })
 
     it('still sees their own reply, on their own profile.', async () => {
@@ -1340,6 +1616,9 @@ describe('reading audience spaces', () => {
         [p.a1.uri, p.b1.uri, p.e1.uri].sort(),
       )
       expect((await getPost('eve', p.b2.uri))?.record.text).toBe(p.b2.text)
+      await both('likes', 'bob', p.a1.uri, ['eve', 'bob'])
+      await both('reposts', 'alice', p.a1.uri, ['bob'])
+      await both('likes', 'eve', p.f1.uri, [])
       expect(await getPost('bob', p.a1.uri)).toMatchObject({
         replyCount: 1,
         likeCount: 2,
@@ -1364,6 +1643,7 @@ describe('reading audience spaces', () => {
     it('is read by nobody.', async () => {
       await engage('space_repost', ginaSpace, 'alice', 50, p.g1)
       expect(await inRows('gina', p.g1, 'alice')).toEqual(listed)
+      await both('reposts', 'gina', p.g1.uri, ['alice'])
       await network.bsky.db.db
         .updateTable('audience_space')
         .set({ active: false })
@@ -1374,6 +1654,7 @@ describe('reading audience spaces', () => {
       expect(await inRows('gina', p.g1, 'alice')).toEqual(unlisted)
       expect(await inRows('alice', p.g1, 'gina')).toEqual(unlisted)
       expect(await threadUris('gina', p.g1.uri)).toEqual([])
+      await both('reposts', 'gina', p.g1.uri, [])
     })
   })
 })

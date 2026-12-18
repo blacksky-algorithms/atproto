@@ -36,3 +36,28 @@ export class AudienceReads {
     return this.records.get(uri)
   }
 }
+
+/** The likes or reposts of a post, newest first, as far as `audience` may see. */
+export const engagementUris = (
+  dataplane: DataPlaneClient,
+  kind: 'likes' | 'reposts',
+  req: {
+    subject: { uri: string; cid?: string }
+    cursor?: string
+    limit?: number
+  },
+  audience?: AudienceReads,
+) => {
+  if (isSpaceUri(req.subject.uri)) {
+    return dataplane.getAudienceEngagement({
+      subjectUri: req.subject.uri,
+      viewerDid: audience?.viewer,
+      reposts: kind === 'reposts',
+      cursor: req.cursor,
+      limit: req.limit,
+    })
+  }
+  return kind === 'likes'
+    ? dataplane.getLikesBySubjectSorted(req)
+    : dataplane.getRepostsBySubject(req)
+}

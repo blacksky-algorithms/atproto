@@ -12,6 +12,7 @@ import {
 } from '../../../proto/bsky_pb.js'
 import { boundDid, mayAccess, maySee, takenDown } from '../audience-access.js'
 import type { Database } from '../db/index.js'
+import { TimeCidKeyset } from '../db/pagination.js'
 
 const POST = app.bsky.feed.post.$type
 const READABLE = [POST, app.bsky.feed.like.$type, app.bsky.feed.repost.$type]
@@ -76,6 +77,21 @@ const audienceRecord = (row: RecordRow) => {
   })
 }
 
+// Two people can write the same like, so its cid does not tell them apart.
+class SortAtUriKeyset extends TimeCidKeyset<{ sortAt: string; uri: string }> {
+  labelResult(row: { sortAt: string; uri: string }) {
+    return { primary: row.sortAt, secondary: row.uri }
+  }
+  labeledResultToCursor(labeled: { primary: string; secondary: string }) {
+    const { primary, secondary } = super.labeledResultToCursor(labeled)
+    return { primary, secondary: Buffer.from(secondary).toString('hex') }
+  }
+  cursorToLabeledResult(cursor: { primary: string; secondary: string }) {
+    const secondary = Buffer.from(cursor.secondary, 'hex').toString()
+    return super.cursorToLabeledResult({ ...cursor, secondary })
+  }
+}
+
 export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
   async getAudienceRecords(req) {
     const { uris, viewerDid } = req
@@ -123,6 +139,30 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
         return row ? audienceRecord(row) : missing()
       }),
     }
+  },
+
+  async getAudienceEngagement(req) {
+    const { subjectUri, viewerDid, limit, cursor } = req
+    if (!viewerDid) return { uris: [] }
+    const viewer = boundDid(viewerDid)
+    const owner = sql`s.did`
+    const { ref } = db.db.dynamic
+    const keyset = new SortAtUriKeyset(ref('sortAt'), ref('uri'))
+    const before = keyset.unpack(cursor)
+    const res = await sql<{ uri: string; sortAt: string }>`
+      select e.uri, e."sortAt"
+      from ${sql.table(req.reposts ? 'space_repost' : 'space_like')} e
+      join audience_space s on s.uri = e."spaceUri" and s.active
+      join space_post p on p.uri = e.subject and p."spaceUri" = e."spaceUri"
+      where e.subject = ${subjectUri}
+        ${before ? sql`and (e."sortAt", e.uri) < (${before.primary}, ${before.secondary})` : sql``}
+        and not ${takenDown(sql`p.uri`, sql`s.uri`, sql`e.uri`)}
+        and ${maySee(owner, sql`p.creator`, viewer)}
+        and ${maySee(owner, sql`e.creator`, viewer)}
+      order by e."sortAt" desc, e.uri desc limit ${limit + 1}
+    `.execute(db.db)
+    const page = keyset.page(res.rows, limit)
+    return { uris: page.items.map((row) => row.uri), cursor: page.cursor }
   },
 
   async getAudienceThread(req) {
