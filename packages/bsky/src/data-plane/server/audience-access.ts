@@ -44,5 +44,17 @@ export const maySee = (owner: DidSql, writer: DidSql, viewer: DidSql) =>
   sql<SqlBool>`(${writer} = ${viewer}
     or (${mayAccess(owner, viewer)} and ${mayAccess(owner, writer)}))`
 
+/** Whether `viewer` wrote the public post at `quoteUri`, which `writer` quotes. */
+export const mayOpenAsQuoted = (
+  owner: DidSql,
+  writer: DidSql,
+  viewer: DidSql,
+  quoteUri: UriSql,
+) => sql<SqlBool>`(
+  starts_with(${quoteUri}, 'at://' || ${viewer} || '/app.bsky.feed.post/')
+  and ${mayAccess(owner, writer)} and ${isActive(viewer)}
+  and not ${blocks(writer, viewer)} and not ${blocks(viewer, writer)}
+  and not ${blocks(owner, viewer)} and not ${blocks(viewer, owner)})`
+
 export const takenDown = (...uris: UriSql[]) => sql<SqlBool>`exists (
   select 1 from space_takedown atd where atd.uri in (${sql.join(uris)}))`

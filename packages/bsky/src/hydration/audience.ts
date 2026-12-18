@@ -15,6 +15,8 @@ export class AudienceReads {
   constructor(
     private dataplane: DataPlaneClient,
     readonly viewer: string,
+    /** Also opens, as a limited view, a post that quotes one of theirs. */
+    private quoting: boolean,
   ) {}
 
   async load(uris: string[]): Promise<void> {
@@ -25,6 +27,7 @@ export class AudienceReads {
     const res = await this.dataplane.getAudienceRecords({
       uris: need,
       viewerDid: this.viewer,
+      includeQuoting: this.quoting,
     })
     need.forEach((uri, i) => {
       const found = res.records.at(i)

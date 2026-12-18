@@ -49,6 +49,7 @@ export default function (server: Server, ctx: AppContext) {
         labelers,
         viewer,
         audiences: wantsAudiences(req, viewer),
+        audienceQuotes: true,
         includeTakedowns,
         include3pBlocks,
         skipViewerBlocks,

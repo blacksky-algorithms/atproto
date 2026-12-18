@@ -57,6 +57,10 @@
         "replyDisabled": { "type": "boolean" },
         "embeddingDisabled": { "type": "boolean" },
         "pinned": { "type": "boolean" },
+        "limitedView": {
+          "type": "boolean",
+          "description": "Set when the requesting account is shown this post only because it quotes a post of theirs. Its replies and counts are left out."
+        },
         "knownLikers": {
           "description": "This property is present only in selected cases, as an optimization.",
           "type": "ref",

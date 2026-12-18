@@ -1,8 +1,9 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { TID, cidForCbor } from '@atproto/common'
 import { type SeedClient, TestNetwork } from '@atproto/dev-env'
 import type { AtUriString, DidString, HandleString } from '@atproto/syntax'
 import { engagementUris } from '../../src/hydration/audience.js'
+import { HydrationMap } from '../../src/hydration/util.js'
 import { FeedType } from '../../src/proto/bsky_pb.js'
 
 const TYPE = 'community.blacksky.audience'
@@ -342,6 +343,7 @@ describe('reading audience spaces', () => {
   ): Promise<Written> => {
     const createdAt = at(minute)
     const strong = ({ uri, cid }: Ref) => ({ uri, cid })
+    const embed = extra.embed as { record?: Partial<Ref> } | undefined
     const ref = await putRecord(space, by, POST, {
       text,
       createdAt,
@@ -365,8 +367,8 @@ describe('reading audience spaces', () => {
         replyRootCid: extra.reply?.root.cid ?? null,
         replyParent: extra.reply?.parent.uri ?? null,
         replyParentCid: extra.reply?.parent.cid ?? null,
-        quoteUri: null,
-        quoteCid: null,
+        quoteUri: embed?.record?.uri ?? null,
+        quoteCid: embed?.record?.cid ?? null,
         invalidReplyRoot: false,
         violatesThreadGate: false,
         violatesEmbeddingRules: false,
@@ -1230,6 +1232,562 @@ describe('reading audience spaces', () => {
         })
       expect(reason(forBob)?.by.did).toBe(did.bob)
       expect(reason(plain)).toBeUndefined()
+    })
+  })
+
+  describe('someone whose public post it quotes', () => {
+    let answer: Written
+    let aside: Written
+    const made: Ref[] = []
+    const kept = <T extends Ref>(ref: T) => {
+      made.push(ref)
+      return ref
+    }
+    const quoting = (uri: string) => ({
+      $type: 'app.bsky.embed.record',
+      record: { uri, cid: pub.hal.cid },
+    })
+    const shown = async (who: Name, post: Ref) =>
+      (await getPosts(who, [post.uri])).length
+
+    beforeAll(async () => {
+      kept(await engage('space_like', aliceSpace, 'bob', 50, p.quote))
+      kept(await engage('space_repost', aliceSpace, 'bob', 50, p.quote))
+      answer = kept(
+        await post(aliceSpace, 'bob', 51, 'bob answers the quote', {
+          reply: { root: p.quote, parent: p.quote },
+        }),
+      )
+      aside = kept(
+        await post(aliceSpace, 'bob', 52, 'bob quoting hal in reply', {
+          reply: { root: p.a1, parent: p.a1 },
+          embed: quoting(pub.hal.uri),
+        }),
+      )
+      // Only a host that does not ask who may write would take these.
+      kept(await engage('space_like', aliceSpace, 'hal', 52, p.quote))
+      kept(await engage('space_repost', aliceSpace, 'hal', 52, p.quote))
+    })
+
+    afterAll(async () => {
+      const uris = made.map((ref) => ref.uri)
+      for (const table of [
+        'space_like',
+        'space_repost',
+        'space_post',
+        'space_record',
+      ] as const) {
+        await network.bsky.db.db
+          .deleteFrom(table)
+          .where('uri', 'in', uris)
+          .execute()
+      }
+    })
+
+    it('is shown to them, alone and without its counts.', async () => {
+      const [whole] = await getPosts('bob', [p.quote.uri])
+      expect(whole).toMatchObject({
+        likeCount: 1,
+        repostCount: 1,
+        replyCount: 1,
+      })
+      expect(whole.viewer.limitedView).toBeUndefined()
+      expect(whole.viewer.replyDisabled).toBeFalsy()
+
+      const [view] = await getPosts('hal', [p.quote.uri])
+      expect(view).toMatchObject({
+        uri: p.quote.uri,
+        author: { did: did.alice },
+        record: { text: p.quote.text },
+        likeCount: 0,
+        repostCount: 0,
+        replyCount: 0,
+        viewer: { limitedView: true, replyDisabled: true },
+        embed: { record: { uri: pub.hal.uri } },
+      })
+      expect([view.viewer.like, view.viewer.repost]).toEqual([
+        undefined,
+        undefined,
+      ])
+      const [inReply] = await getPosts('hal', [aside.uri])
+      expect(inReply).toMatchObject({
+        author: { did: did.bob },
+        viewer: { limitedView: true },
+      })
+      expect(inReply.record.reply).toBeUndefined()
+      const [asWritten] = await getPosts('bob', [aside.uri])
+      expect(asWritten.record.reply.parent.uri).toBe(p.a1.uri)
+      const alone = await thread('hal', aside.uri)
+      expect(alone.status).toBe(200)
+      expect(alone.body.thread.parent).toBeUndefined()
+      for (const body of [
+        JSON.stringify(alone.body),
+        JSON.stringify((await threadV2('hal', aside.uri)).body),
+      ]) {
+        expect(body).toContain(aside.text)
+        expect(body).not.toContain(p.a1.uri)
+        expect(body).not.toContain(p.a1.text)
+      }
+
+      const one = await thread('hal', p.quote.uri)
+      expect(one.status).toBe(200)
+      expect(one.body.thread.post.uri).toBe(p.quote.uri)
+      expect(one.body.thread.replies ?? []).toEqual([])
+      const flat = JSON.stringify((await threadV2('hal', p.quote.uri)).body)
+      expect(flat).toContain(p.quote.text)
+      for (const body of [JSON.stringify(one.body), flat]) {
+        expect(body).not.toContain(answer.text)
+      }
+      expect(await threadUris('hal', p.quote.uri)).toEqual([p.quote.uri])
+      expect(await threadUris('bob', p.quote.uri)).toEqual([
+        p.quote.uri,
+        answer.uri,
+      ])
+    })
+
+    it('is all they are shown.', async () => {
+      expect(await getPosts('hal', [answer.uri, p.a1.uri])).toEqual([])
+      expect(await threadUris('hal', answer.uri)).toEqual([])
+      expect(await inRows('hal', p.quote, 'alice')).toEqual(unlisted)
+      const seen = await seenOn('hal', p.quote, 'alice')
+      expect([seen.timeline, seen.authorFeed]).toEqual([false, false])
+      await both('likes', 'hal', p.quote.uri, [])
+      await both('reposts', 'hal', p.quote.uri, [])
+      expect(await getPosts('hal', [p.quote.uri], '0')).toEqual([])
+      expect(await shown('carol', p.quote)).toBe(0)
+    })
+
+    it('is opened for them only where it is asked for by its address.', async () => {
+      const { dataplane, hydrator } = network.bsky.ctx
+      const found = async (includeQuoting: boolean) =>
+        (
+          await dataplane.getAudienceRecords({
+            uris: [p.quote.uri],
+            viewerDid: did.hal,
+            includeQuoting,
+          })
+        ).records[0]
+      expect((await found(false)).record?.cid).toBeFalsy()
+      expect(await found(true)).toMatchObject({ limited: true })
+      const answering = async (viewerDid: string) =>
+        (
+          await dataplane.getAudienceRecords({
+            uris: [aside.uri],
+            viewerDid,
+            includeQuoting: true,
+          })
+        ).records[0].meta?.isReply
+      expect([await answering(did.bob), await answering(did.hal)]).toEqual([
+        true,
+        false,
+      ])
+
+      const reads = async (audienceQuotes: boolean) => {
+        const ctx = await hydrator.createContext({
+          labelers: { dids: [], redact: new Set() },
+          viewer: did.hal,
+          audiences: true,
+          audienceQuotes,
+        })
+        await ctx.audience?.load([p.quote.uri])
+        return !!ctx.audience?.get(p.quote.uri)
+      }
+      expect([await reads(false), await reads(true)]).toEqual([false, true])
+    })
+
+    it('is not passed on by a repost made in public.', async () => {
+      const db = network.bsky.db.db
+      const passedOn = async (who: Name, post: Ref) =>
+        feedUris(await timeline(who)).filter(
+          (uri) => uri === `repost:${post.uri}`,
+        ).length
+      const before = [
+        await passedOn('alice', p.a5),
+        await passedOn('hal', p.quote),
+      ]
+      const uris: string[] = []
+      for (const subject of [p.a5, p.quote]) {
+        const uri = `at://${did.bob}/${REPOST}/${TID.nextStr()}`
+        uris.push(uri)
+        await db
+          .insertInto('repost')
+          .values({
+            uri,
+            cid: subject.cid,
+            creator: did.bob,
+            subject: subject.uri,
+            subjectCid: subject.cid,
+            via: null,
+            viaCid: null,
+            createdAt: at(56),
+            indexedAt: at(56),
+            takedownRef: null,
+          })
+          .execute()
+        await db
+          .insertInto('feed_item')
+          .values({
+            uri,
+            cid: subject.cid,
+            type: 'repost',
+            postUri: subject.uri,
+            originatorDid: did.bob,
+            sortAt: at(56),
+          })
+          .execute()
+      }
+      try {
+        const listed = await network.bsky.ctx.dataplane.getTimeline({
+          actorDid: did.alice,
+          limit: 100,
+          includeAudiencePosts: true,
+        })
+        expect(listed.items.map((item) => item.repost)).toContain(uris[0])
+        expect([
+          await passedOn('alice', p.a5),
+          await passedOn('hal', p.quote),
+        ]).toEqual(before)
+        expect(inSpaces(feedUris(await timeline('hal')))).toEqual([])
+      } finally {
+        await db.deleteFrom('feed_item').where('uri', 'in', uris).execute()
+        await db.deleteFrom('repost').where('uri', 'in', uris).execute()
+      }
+    })
+
+    it('does not bring what it answers along with a public reply.', () => {
+      const { views } = network.bsky.ctx
+      const answered = (root: string, parent: string) =>
+        views.replyRef(
+          pub.hal.uri as AtUriString,
+          {
+            posts: new HydrationMap([
+              [
+                pub.hal.uri as AtUriString,
+                {
+                  record: {
+                    reply: { root: { uri: root }, parent: { uri: parent } },
+                  },
+                },
+              ],
+            ]),
+          } as never,
+        )
+      expect(answered(pub.early.uri, pub.early.uri)).toBeDefined()
+      expect(answered(p.a1.uri, pub.early.uri)).toBeUndefined()
+      expect(answered(pub.early.uri, p.a1.uri)).toBeUndefined()
+
+      const reply = pub.hal.uri as AtUriString
+      const under = (parent: string) => {
+        const answering = { root: { uri: parent }, parent: { uri: parent } }
+        const state = {
+          posts: new HydrationMap([[reply, { record: { reply: answering } }]]),
+        } as never
+        const above = (
+          views as unknown as Record<string, (...args: unknown[]) => unknown>
+        ).threadV2Parent.call(
+          views,
+          {
+            childUri: reply,
+            opDid: did.hal,
+            rootUri: parent,
+            above: 5,
+            depth: -1,
+          },
+          state,
+        )
+        return [views.threadParent(reply, parent, state, 5), above]
+      }
+      expect(under(pub.early.uri)).toMatchObject([
+        { notFound: true },
+        { tree: { type: 'notFound' } },
+      ])
+      expect(under(p.a1.uri)).toEqual([undefined, undefined])
+    })
+
+    it('shows nothing that was counted of it in public.', async () => {
+      const db = network.bsky.db.db
+      const like = `at://${did.bob}/${LIKE}/${TID.nextStr()}`
+      const ownLike = `at://${did.alice}/${LIKE}/${TID.nextStr()}`
+      await db
+        .insertInto('post_agg')
+        .values({
+          uri: p.quote.uri,
+          likeCount: 7,
+          replyCount: 7,
+          repostCount: 7,
+          quoteCount: 7,
+          bookmarkCount: 7,
+        })
+        .execute()
+      await db
+        .insertInto('like')
+        .values({
+          uri: like,
+          cid: p.quote.cid,
+          creator: did.bob,
+          subject: p.quote.uri,
+          subjectCid: p.quote.cid,
+          via: null,
+          viaCid: null,
+          createdAt: at(57),
+          indexedAt: at(57),
+          takedownRef: null,
+          space_uri: null,
+        })
+        .execute()
+      await db
+        .insertInto('like')
+        .values({
+          uri: ownLike,
+          cid: p.quote.cid,
+          creator: did.alice,
+          subject: p.quote.uri,
+          subjectCid: p.quote.cid,
+          via: null,
+          viaCid: null,
+          createdAt: at(57),
+          indexedAt: at(57),
+          takedownRef: null,
+          space_uri: null,
+        })
+        .execute()
+      try {
+        const counts = (view: Body) => [
+          view.likeCount,
+          view.repostCount,
+          view.replyCount,
+          view.quoteCount,
+          view.bookmarkCount,
+        ]
+        expect(counts((await getPosts('hal', [p.quote.uri]))[0])).toEqual([
+          0, 0, 0, 0, 0,
+        ])
+        expect(counts((await getPosts('bob', [p.quote.uri]))[0])).toEqual([
+          1, 1, 1, 0, 0,
+        ])
+        const asked = vi.spyOn(network.bsky.ctx.dataplane, 'getKnownLikers')
+        try {
+          for (const who of ['hal', 'eve'] as const) {
+            const res = await threadV2(who, p.quote.uri)
+            expect(res.status).toBe(200)
+            expect(JSON.stringify(res.body)).not.toContain('knownLikers')
+          }
+          expect(
+            asked.mock.calls.flatMap(([req]) => req.subjectUris ?? []),
+          ).toEqual([])
+          await threadV2('hal', pub.hal.uri)
+          expect(
+            asked.mock.calls.flatMap(([req]) => req.subjectUris ?? []),
+          ).toContain(pub.hal.uri)
+        } finally {
+          asked.mockRestore()
+        }
+        for (const who of ['hal', 'bob'] as const) {
+          const res = await thread(who, p.quote.uri)
+          expect(res.body.thread.post.uri).toBe(p.quote.uri)
+          expect(JSON.stringify(res.body)).not.toContain(ownLike)
+        }
+      } finally {
+        await db.deleteFrom('post_agg').where('uri', '=', p.quote.uri).execute()
+        await db
+          .deleteFrom('like')
+          .where('uri', 'in', [like, ownLike])
+          .execute()
+      }
+    })
+
+    it('is not shown as what they liked, reposted or kept in public.', async () => {
+      const db = network.bsky.db.db
+      const done = {
+        cid: p.quote.cid,
+        creator: did.hal,
+        subject: p.quote.uri,
+        subjectCid: p.quote.cid,
+        via: null,
+        viaCid: null,
+        createdAt: at(57),
+        indexedAt: at(57),
+        takedownRef: null,
+      }
+      const like = `at://${did.hal}/${LIKE}/${TID.nextStr()}`
+      const repost = `at://${did.hal}/${REPOST}/${TID.nextStr()}`
+      const kept = { creator: did.hal, key: TID.nextStr() }
+      await db
+        .insertInto('like')
+        .values({ ...done, uri: like, space_uri: null })
+        .execute()
+      await db
+        .insertInto('repost')
+        .values({ ...done, uri: repost })
+        .execute()
+      await db
+        .insertInto('bookmark')
+        .values({
+          ...kept,
+          subjectUri: p.quote.uri,
+          subjectCid: p.quote.cid,
+          indexedAt: at(57),
+        })
+        .execute()
+      try {
+        const [view] = await getPosts('hal', [p.quote.uri])
+        expect(view.viewer).toMatchObject({ limitedView: true })
+        expect([
+          view.viewer.like,
+          view.viewer.repost,
+          view.viewer.bookmarked,
+        ]).toEqual([undefined, undefined, false])
+      } finally {
+        await db.deleteFrom('like').where('uri', '=', like).execute()
+        await db.deleteFrom('repost').where('uri', '=', repost).execute()
+        await db.deleteFrom('bookmark').where('key', '=', kept.key).execute()
+      }
+    })
+
+    it('is shown without what they once wrote under it themselves.', async () => {
+      const own = kept(
+        await post(aliceSpace, 'hal', 58, 'hal answered while a mutual', {
+          reply: { root: p.quote, parent: p.quote },
+        }),
+      )
+      expect((await getPosts('hal', [own.uri])).length).toBe(1)
+      expect(await threadUris('hal', p.quote.uri)).toEqual([p.quote.uri])
+      expect(await threadUris('bob', p.quote.uri)).toEqual([
+        p.quote.uri,
+        answer.uri,
+      ])
+    })
+
+    it('stays open to them once they have taken their post out of it.', async () => {
+      const db = network.bsky.db.db
+      await db
+        .insertInto('detached_quote')
+        .values({
+          postUri: p.quote.uri,
+          quoteUri: pub.hal.uri,
+          did: did.hal,
+          createdAt: new Date().toISOString(),
+        })
+        .execute()
+      try {
+        const [view] = await getPosts('hal', [p.quote.uri])
+        expect(view.viewer.limitedView).toBe(true)
+        expect(view.embed.record).toMatchObject({ detached: true })
+      } finally {
+        await db
+          .deleteFrom('detached_quote')
+          .where('postUri', '=', p.quote.uri)
+          .execute()
+      }
+    })
+
+    it('is kept from them by a block either way.', async () => {
+      const db = network.bsky.db.db
+      for (const [by, whom, quote] of [
+        ['hal', 'alice', p.quote],
+        ['alice', 'hal', p.quote],
+        ['hal', 'bob', aside],
+        ['bob', 'hal', aside],
+        ['hal', 'alice', aside],
+        ['alice', 'hal', aside],
+      ] as const) {
+        const uri = `at://${did[by]}/app.bsky.graph.block/${TID.nextStr()}`
+        await db
+          .insertInto('actor_block')
+          .values({
+            uri,
+            cid: p.quote.cid,
+            creator: did[by],
+            subjectDid: did[whom],
+            createdAt: at(52),
+            indexedAt: at(52),
+            takedownRef: null,
+          })
+          .execute()
+        try {
+          expect(await shown('hal', quote), `${by} blocks ${whom}`).toBe(0)
+          expect(await threadUris('hal', quote.uri), by).toEqual([])
+        } finally {
+          await db.deleteFrom('actor_block').where('uri', '=', uri).execute()
+        }
+      }
+      expect(await shown('hal', p.quote)).toBe(1)
+      expect(await shown('hal', aside)).toBe(1)
+    })
+
+    it('is kept from them while it is taken down or an account is not active.', async () => {
+      for (const uri of [p.quote.uri, aliceSpace]) {
+        await takedown(uri, async () => {
+          expect(await shown('hal', p.quote), uri).toBe(0)
+          expect(await threadUris('hal', p.quote.uri), uri).toEqual([])
+        })
+      }
+      for (const [who, values] of [
+        ['hal', { upstreamStatus: 'deactivated' }],
+        ['alice', { upstreamStatus: 'suspended' }],
+        ['alice', { takedownRef: 'TEST' }],
+      ] as const) {
+        await setActor(who, values)
+        try {
+          expect(await shown('hal', p.quote), who).toBe(0)
+        } finally {
+          await setActor(who, { upstreamStatus: null, takedownRef: null })
+        }
+      }
+      expect(await shown('hal', p.quote)).toBe(1)
+    })
+
+    it('is not shown to them when its writer may not write there.', async () => {
+      const stray = kept(
+        await post(aliceSpace, 'carol', 53, 'carol quoting hal', {
+          embed: quoting(pub.hal.uri),
+        }),
+      )
+      expect(await shown('hal', stray)).toBe(0)
+      expect(await threadUris('hal', stray.uri)).toEqual([])
+      const [own] = await getPosts('carol', [stray.uri])
+      expect(own.viewer.limitedView).toBeUndefined()
+    })
+
+    it('is not shown to one whose address only begins the same.', async () => {
+      const other = pub.hal.uri.replace(did.hal, `${did.hal}x`)
+      const near = kept(
+        await post(aliceSpace, 'alice', 54, 'alice quoting x', {
+          embed: quoting(other),
+        }),
+      )
+      expect(await shown('hal', near)).toBe(0)
+      expect(await threadUris('hal', near.uri)).toEqual([])
+      expect(await shown('bob', near)).toBe(1)
+    })
+
+    it('is not shown to one whose list or feed it shows.', async () => {
+      const list = pub.hal.uri.replace(POST, 'app.bsky.graph.list')
+      const showing = kept(
+        await post(aliceSpace, 'alice', 54, 'alice showing a list', {
+          embed: quoting(list),
+        }),
+      )
+      expect(await shown('hal', showing)).toBe(0)
+      expect(await threadUris('hal', showing.uri)).toEqual([])
+    })
+
+    it('is not a like or a repost of the one who quotes.', async () => {
+      const like = kept(
+        await putRecord(aliceSpace, 'alice', LIKE, {
+          subject: { uri: pub.hal.uri, cid: pub.hal.cid },
+          createdAt: at(55),
+        }),
+      )
+      expect(
+        await network.bsky.ctx.dataplane.getAudienceRecords({
+          uris: [like.uri, p.quote.uri],
+          viewerDid: did.hal,
+          includeQuoting: true,
+        }),
+      ).toMatchObject({
+        records: [{ limited: false }, { limited: true, likes: 0, replies: 0 }],
+      })
     })
   })
 

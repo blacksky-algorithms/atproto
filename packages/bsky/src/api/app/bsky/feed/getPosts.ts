@@ -39,6 +39,7 @@ export default function (server: Server, ctx: AppContext) {
         labelers,
         viewer,
         audiences: wantsAudiences(req, viewer),
+        audienceQuotes: true,
       })
 
       const results = await getPosts({ ...params, hydrateCtx }, ctx)

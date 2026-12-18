@@ -2405,6 +2405,8 @@ message SetAudienceQuoteDetachedResponse {
 message GetAudienceRecordsRequest {
   repeated string uris = 1;
   string viewer_did = 2;
+  // Also a post that quotes a post of the viewer, as a limited view.
+  bool include_quoting = 3;
 }
 
 // A record `viewer_did` may see. One that is missing, or that they may not
@@ -2417,6 +2419,8 @@ message AudienceRecord {
   int32 replies = 5;
   string viewer_like = 6;
   string viewer_repost = 7;
+  // Shown only because it quotes a post of the viewer.
+  bool limited = 8;
 }
 
 message GetAudienceRecordsResponse {

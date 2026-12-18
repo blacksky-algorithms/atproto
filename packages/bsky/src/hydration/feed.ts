@@ -245,13 +245,15 @@ export class FeedHydrator {
 
     for (let i = 0; i < refs.length; i++) {
       const { uri, threadRoot } = refs[i]
-      const inSpace = audience?.get(uri)
+      // What the viewer did with a post in a space, they did there.
+      const inSpace = isSpaceUri(uri)
+      const there = audience?.get(uri)
       map.set(uri, {
-        like: parseString(inSpace?.viewerLike ?? likes.uris[i]),
-        repost: parseString(inSpace?.viewerRepost ?? reposts.uris[i]),
+        like: parseString(inSpace ? there?.viewerLike : likes.uris[i]),
+        repost: parseString(inSpace ? there?.viewerRepost : reposts.uris[i]),
         // @NOTE: The dataplane contract is that the array position will be present,
         // but the optional chaining is to ensure it works regardless of the dataplane being update to provide the data.
-        bookmarked: !!bookmarks.bookmarks.at(i)?.ref?.key,
+        bookmarked: !inSpace && !!bookmarks.bookmarks.at(i)?.ref?.key,
         threadMuted: threadMutesMap.get(threadRoot) ?? false,
       })
     }
@@ -276,8 +278,10 @@ export class FeedHydrator {
     return map
   }
 
-  async getThreadContexts(refs: ThreadRef[]): Promise<ThreadContexts> {
+  async getThreadContexts(all: ThreadRef[]): Promise<ThreadContexts> {
     const map: ThreadContexts = new HydrationMap()
+    // A like made in public says nothing of a post in a space.
+    const refs = all.filter((ref) => !isSpaceUri(ref.uri))
     if (!refs.length) return map
 
     const refsByRootAuthor = new Map<DidString, ThreadRef[]>()
@@ -334,13 +338,16 @@ export class FeedHydrator {
     })
 
     for (let i = 0; i < refs.length; i++) {
-      const inSpace = audience?.get(refs[i].uri)
-      map.set(refs[i].uri, {
-        likes: inSpace?.likes ?? counts.likes[i] ?? 0,
-        replies: inSpace?.replies ?? counts.replies[i] ?? 0,
-        reposts: inSpace?.reposts ?? counts.reposts[i] ?? 0,
-        quotes: counts.quotes[i] ?? 0,
-        bookmarks: counts.bookmarks[i] ?? 0,
+      const { uri } = refs[i]
+      // What is counted of a post in a space is counted there and nowhere else.
+      const inSpace = isSpaceUri(uri)
+      const there = audience?.get(uri)
+      map.set(uri, {
+        likes: inSpace ? (there?.likes ?? 0) : (counts.likes[i] ?? 0),
+        replies: inSpace ? (there?.replies ?? 0) : (counts.replies[i] ?? 0),
+        reposts: inSpace ? (there?.reposts ?? 0) : (counts.reposts[i] ?? 0),
+        quotes: inSpace ? 0 : (counts.quotes[i] ?? 0),
+        bookmarks: inSpace ? 0 : (counts.bookmarks[i] ?? 0),
       })
     }
 

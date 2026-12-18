@@ -1629,7 +1629,8 @@ export class Hydrator {
     options: HydrateKnownLikersOptions,
     ctx: HydrateCtx,
   ): Promise<KnownLikersStates | undefined> {
-    const { subjectUris } = options
+    // Who liked a post in a space is asked of the space, never of what is public.
+    const subjectUris = options.subjectUris.filter((uri) => !isSpaceUri(uri))
     if (!ctx.viewer || subjectUris.length === 0) return undefined
 
     // Fail open.
@@ -2519,6 +2520,8 @@ export class Hydrator {
       features?: ScopedFeatureGatesClient
       /** Lets the viewer's own reads reach into audience spaces. */
       audiences?: boolean
+      /** Lets them open, by its address, a post that quotes one of theirs. */
+      audienceQuotes?: boolean
     },
   >(vals: V): Promise<HydrateCtx & { viewer: V['viewer'] }> {
     // ensures we're only apply labelers that exist and are not taken down
@@ -2550,7 +2553,11 @@ export class Hydrator {
       xrpcEndpoint: vals.xrpcEndpoint,
       audience:
         vals.audiences && vals.viewer
-          ? new AudienceReads(this.dataplane, serviceRefToDid(vals.viewer))
+          ? new AudienceReads(
+              this.dataplane,
+              serviceRefToDid(vals.viewer),
+              !!vals.audienceQuotes,
+            )
           : undefined,
     })
   }

@@ -1138,6 +1138,7 @@ export class Views {
     if (!author) return
     const aggs = state.postAggs?.get(uri)
     const viewer = state.postViewers?.get(uri)
+    const limited = !!state.ctx?.audience?.get(uri)?.limited
     const knownLikers = options.includeKnownLikers
       ? this.knownLikers(uri, state)
       : undefined
@@ -1171,10 +1172,11 @@ export class Views {
             like: viewer.like,
             bookmarked: viewer.bookmarked,
             threadMuted: viewer.threadMuted,
-            replyDisabled: this.userReplyDisabled(uri, state),
+            replyDisabled: limited || this.userReplyDisabled(uri, state),
             embeddingDisabled: this.userPostEmbeddingDisabled(uri, state),
             pinned: this.viewerPinned(uri, state, authorDid),
             knownLikers,
+            limitedView: limited || undefined,
           }
         : undefined,
       labels,
@@ -1199,6 +1201,8 @@ export class Views {
       const repost = state.reposts?.get(item.repost.uri)
       if (!repost) return
       if (repost.record.subject.uri !== item.post.uri) return
+      // A post in a space is passed on only inside it.
+      if (isSpaceUri(item.post.uri) && !isSpaceUri(item.repost.uri)) return
       reason = this.reasonRepost(item.repost.uri, repost, state)
       if (!reason) return
     }
@@ -1230,6 +1234,8 @@ export class Views {
     if (!postRecord?.reply) return
     const rootUri = postRecord.reply.root.uri
     const parentUri = postRecord.reply.parent.uri
+    // What is public does not bring along what it answers in a space.
+    if (!isSpaceUri(uri) && [rootUri, parentUri].some(isSpaceUri)) return
     // Known likers are only hydrated for the root post. The parent is the root
     // itself in a direct reply, and clients render that object rather than the
     // separate root, so it has to be marked too.
@@ -1415,6 +1421,14 @@ export class Views {
     })
   }
 
+  // What is public is not shown under what it answers in a space.
+  private answers(uri: AtUriString, state: HydrationState) {
+    const parentUri = state.posts?.get(uri)?.record.reply?.parent.uri
+    return parentUri && isSpaceUri(parentUri) && !isSpaceUri(uri)
+      ? undefined
+      : parentUri
+  }
+
   threadParent(
     childUri: AtUriString,
     rootUri: string,
@@ -1426,7 +1440,7 @@ export class Views {
     | $Typed<BlockedPost>
     | undefined {
     if (height < 1) return undefined
-    const parentUri = state.posts?.get(childUri)?.record.reply?.parent.uri
+    const parentUri = this.answers(childUri, state)
     if (!parentUri) return undefined
     if (
       !state.ctx?.include3pBlocks &&
@@ -1702,7 +1716,7 @@ export class Views {
     }
 
     // Not found.
-    const uri = state.posts?.get(childUri)?.record.reply?.parent.uri
+    const uri = this.answers(childUri, state)
     if (!uri) {
       return undefined
     }

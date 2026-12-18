@@ -10,7 +10,13 @@ import {
   PostRecordMeta,
   Record,
 } from '../../../proto/bsky_pb.js'
-import { boundDid, mayAccess, maySee, takenDown } from '../audience-access.js'
+import {
+  boundDid,
+  mayAccess,
+  mayOpenAsQuoted,
+  maySee,
+  takenDown,
+} from '../audience-access.js'
 import type { Database } from '../db/index.js'
 import { TimeCidKeyset } from '../db/pagination.js'
 
@@ -27,6 +33,7 @@ type RecordRow = {
   violatesThreadGate: boolean | null
   violatesEmbeddingRules: boolean | null
   detached: boolean
+  limited: boolean
   likes: number
   reposts: number
   replies: number
@@ -50,30 +57,38 @@ const earlier = (a?: Timestamp, b?: Timestamp) =>
 
 const audienceRecord = (row: RecordRow) => {
   let createdAt: Timestamp | undefined
+  let json = row.json
   try {
-    createdAt = timestamp(JSON.parse(row.json)?.createdAt)
+    const record = JSON.parse(row.json)
+    createdAt = timestamp(record?.createdAt)
+    // What it answers is not theirs to know of.
+    if (row.limited && record?.reply) {
+      delete record.reply
+      json = JSON.stringify(record)
+    }
   } catch {
     return missing()
   }
   const indexedAt = timestamp(row.indexedAt)
   return new AudienceRecord({
     record: new Record({
-      record: bytes(row.json),
+      record: bytes(json),
       cid: row.cid,
       createdAt,
       indexedAt,
       sortedAt: earlier(createdAt, indexedAt),
     }),
     meta: new PostRecordMeta({
-      isReply: !!row.replyParent,
+      isReply: !row.limited && !!row.replyParent,
       violatesThreadGate: !!row.violatesThreadGate,
       violatesEmbeddingRules: !!row.violatesEmbeddingRules || row.detached,
     }),
-    likes: row.likes,
-    reposts: row.reposts,
-    replies: row.replies,
-    viewerLike: row.viewerLike ?? undefined,
-    viewerRepost: row.viewerRepost ?? undefined,
+    likes: row.limited ? 0 : row.likes,
+    reposts: row.limited ? 0 : row.reposts,
+    replies: row.limited ? 0 : row.replies,
+    limited: row.limited,
+    viewerLike: (!row.limited && row.viewerLike) || undefined,
+    viewerRepost: (!row.limited && row.viewerRepost) || undefined,
   })
 }
 
@@ -94,10 +109,17 @@ class SortAtUriKeyset extends TimeCidKeyset<{ sortAt: string; uri: string }> {
 
 export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
   async getAudienceRecords(req) {
-    const { uris, viewerDid } = req
+    const { uris, viewerDid, includeQuoting } = req
     if (!viewerDid || !uris.length) return { records: uris.map(missing) }
     const viewer = boundDid(viewerDid)
     const owner = sql`s.did`
+    const asMutual = maySee(owner, sql`r.did`, viewer)
+    const asQuoted = mayOpenAsQuoted(
+      owner,
+      sql`r.did`,
+      viewer,
+      sql`p."quoteUri"`,
+    )
     const counted = (row: string) =>
       sql`${sql.ref(`${row}.spaceUri`)} = r."spaceUri"
         and ${mayAccess(owner, sql.ref(`${row}.creator`))}
@@ -111,6 +133,7 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
         exists (
           select 1 from detached_quote dq where dq."postUri" = r.uri
         ) as detached,
+        not ${asMutual} as limited,
         (select count(*) from space_like cl
           where cl.subject = r.uri and ${counted('cl')})::int as likes,
         (select count(*) from space_repost cr
@@ -130,7 +153,7 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
         and r.collection in (${sql.join(READABLE)})
         and (r.collection <> ${POST} or p.uri is not null)
         and not ${takenDown(sql`r.uri`, sql`s.uri`)}
-        and ${maySee(owner, sql`r.did`, viewer)}
+        and ${includeQuoting ? sql`(${asMutual} or ${asQuoted})` : asMutual}
     `.execute(db.db)
     const byUri = keyBy(res.rows, 'uri')
     return {
@@ -189,15 +212,29 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
     const { postUri, viewerDid, above, below } = req
     if (!viewerDid) return { uris: [] }
     const viewer = boundDid(viewerDid)
-    const anchor = await sql<{ spaceUri: string; owner: string }>`
-      select p."spaceUri", s.did as owner from space_post p
+    const asMutual = maySee(sql`s.did`, sql`p.creator`, viewer)
+    const asQuoted = mayOpenAsQuoted(
+      sql`s.did`,
+      sql`p.creator`,
+      viewer,
+      sql`p."quoteUri"`,
+    )
+    const anchor = await sql<{
+      spaceUri: string
+      owner: string
+      limited: boolean
+    }>`
+      select p."spaceUri", s.did as owner, not ${asMutual} as limited
+      from space_post p
       join audience_space s on s.uri = p."spaceUri" and s.active
       where p.uri = ${postUri}
         and not ${takenDown(sql`p.uri`, sql`s.uri`)}
-        and ${maySee(sql`s.did`, sql`p.creator`, viewer)}
+        and (${asMutual} or ${asQuoted})
     `.execute(db.db)
     const found = anchor.rows.at(0)
     if (!found) return { uris: [] }
+    // Not even what they once wrote there themselves comes with it.
+    if (found.limited) return { uris: [postUri] }
     const owner = boundDid(found.owner)
     const shown = sql`p."spaceUri" = ${found.spaceUri}
       and not ${takenDown(sql`p.uri`)}
