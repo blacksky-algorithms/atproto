@@ -3,6 +3,7 @@ import { FeedType } from '../../proto/bsky_pb.js'
 import {
   boundDid,
   follows,
+  labelledDown,
   mayAccess,
   maySee,
   takenDown,
@@ -58,6 +59,7 @@ export const getAudienceTimelineRows = async (
           and ${followed(sql`p.creator`)}
           and ${mayAccess(owner, sql`p.creator`)}
           and not ${takenDown(sql`p.uri`, sql`sp.uri`)}
+          and not ${labelledDown(sql`p.uri`, owner, sql`p.creator`, viewer)}
         ${newestFirst(sql`p`)} limit ${limit})
       union all
       (select ${repostColumns} from space_repost x
@@ -65,11 +67,13 @@ export const getAudienceTimelineRows = async (
           and ${followed(sql`x.creator`)}
           and ${mayAccess(owner, sql`x.creator`)}
           and not ${takenDown(sql`x.uri`)}
+          and not ${labelledDown(sql`x.uri`, owner, sql`x.creator`, viewer)}
           and exists (
             select 1 from space_post xp
             where xp.uri = x.subject and xp."spaceUri" = sp.uri
               and ${mayAccess(owner, sql`xp.creator`)}
-              and not ${takenDown(sql`xp.uri`, sql`sp.uri`)})
+              and not ${takenDown(sql`xp.uri`, sql`sp.uri`)}
+              and not ${labelledDown(sql`xp.uri`, owner, sql`xp.creator`, viewer)})
         ${newestFirst(sql`x`)} limit ${limit})
     ) i
     ${newestFirst(sql`i`)} limit ${limit}
@@ -123,11 +127,13 @@ export const getAudienceAuthorRows = async (
         where x.creator = ${actor} ${bounds}
           and ${maySee(owner, sql`x.creator`, viewer)}
           and not ${takenDown(sql`x.uri`)}
+          and not ${labelledDown(sql`x.uri`, owner, sql`x.creator`, viewer)}
           and exists (
             select 1 from space_post xp
             where xp.uri = x.subject and xp."spaceUri" = x."spaceUri"
               and ${maySee(owner, sql`xp.creator`, viewer)}
-              and not ${takenDown(sql`xp.uri`, sql`s.uri`)})
+              and not ${takenDown(sql`xp.uri`, sql`s.uri`)}
+              and not ${labelledDown(sql`xp.uri`, owner, sql`xp.creator`, viewer)})
         ${newestFirst(sql`x`)} limit ${limit})`
   const res = await sql<AudienceFeedRow>`
     select i.* from (
@@ -136,6 +142,7 @@ export const getAudienceAuthorRows = async (
         where p.creator = ${actor} ${bounds} ${which}
           and ${maySee(owner, sql`p.creator`, viewer)}
           and not ${takenDown(sql`p.uri`, sql`s.uri`)}
+          and not ${labelledDown(sql`p.uri`, owner, sql`p.creator`, viewer)}
         ${newestFirst(sql`p`)} limit ${limit})
       ${reposts}
     ) i

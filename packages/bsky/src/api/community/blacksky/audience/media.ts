@@ -30,21 +30,23 @@ type Link = {
   exp: number
   cid: string
   uri: string
-  moderator: boolean
+  holder: Holder
 }
 
-// A link made for the moderation service is signed apart from the rest.
+// A link made for the moderation service, or for the one who wrote the post,
+// is signed apart from the rest.
+const HOLDERS = ['', '-writer', '-moderator'] as const
+type Holder = (typeof HOLDERS)[number]
+
 const sign = (
   secret: string,
   uri: string,
   cid: string,
   exp: number,
-  moderator: boolean,
+  holder: Holder,
 ) =>
   createHmac('sha256', secret)
-    .update(
-      `audience-image${moderator ? '-moderator' : ''}\n${uri}\n${cid}\n${exp}`,
-    )
+    .update(`audience-image${holder}\n${uri}\n${cid}\n${exp}`)
     .digest('base64url')
 
 const linkExpiry = (now: number) =>
@@ -58,11 +60,13 @@ export const audienceImageUrl = (
   cid: string,
   now = Date.now(),
   moderator = false,
+  writer = false,
 ): UriString | undefined => {
   const media = audienceMedia()
   if (!media || !base) return undefined
   const exp = linkExpiry(now)
-  const sig = sign(media.secret, recordUri, cid, exp, moderator)
+  const holder = moderator ? '-moderator' : writer ? '-writer' : ''
+  const sig = sign(media.secret, recordUri, cid, exp, holder)
   const path = [preset, exp, sig, cid, encodeURIComponent(recordUri)].join('/')
   const url = `${base.replace(/\/$/, '')}${PREFIX}${path}`
   return isUriString(url) ? url : undefined
@@ -110,12 +114,12 @@ const readLink = (url: string, secret: string, now: number): Link | null => {
     return null
   }
   const given = Buffer.from(sig)
-  const moderator = [false, true].find((as) => {
+  const holder = HOLDERS.find((as) => {
     const expected = Buffer.from(sign(secret, uri, cid, exp, as))
     return expected.length === given.length && timingSafeEqual(expected, given)
   })
-  if (moderator === undefined) return null
-  return { preset: preset as ImagePreset, exp, cid, uri, moderator }
+  if (holder === undefined) return null
+  return { preset: preset as ImagePreset, exp, cid, uri, holder }
 }
 
 // Images are let go when their time is up, whether or not anyone asks again.
@@ -272,10 +276,11 @@ export function createMiddleware(
       const { servable, spaceUri, did } = await ctx.dataplane.getAudienceBlob({
         recordUri: link.uri,
         cid: link.cid,
-        moderator: link.moderator,
+        moderator: link.holder === '-moderator',
+        writer: link.holder === '-writer',
       })
       if (!servable) throw createError(404, 'Not found')
-      if (link.moderator) {
+      if (link.holder === '-moderator') {
         log.info(
           { uri: link.uri, cid: link.cid },
           'moderation opened an image of an audience post',

@@ -200,6 +200,7 @@ export class Views {
         recordUri: string,
         cid: string,
         moderator: boolean,
+        writer: boolean,
       ) => UriString | undefined
       audienceVideo?: (
         recordUri: string,
@@ -2357,12 +2358,14 @@ export class Views {
     | $Typed<ExternalEmbedView>
     | $Typed<VideoEmbedView>
     | undefined {
+    const audience = state.ctx?.audience
     const link = (preset: ImagePreset, blob: BlobRef) =>
       this.opts.audienceImage?.(
         preset,
         postUri,
         getBlobCidString(blob),
-        !!state.ctx?.audience?.moderator,
+        !!audience?.moderator,
+        audience?.viewer === uriToDid(postUri),
       )
     const both = (blob: BlobRef) => {
       const thumb = link('feed_thumbnail', blob)

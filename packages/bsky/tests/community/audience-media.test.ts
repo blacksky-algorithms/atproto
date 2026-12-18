@@ -154,6 +154,18 @@ describe('images of posts in audience spaces', () => {
     now = Date.now(),
   ) => audienceImageUrl(PUBLIC, preset, post.uri, blob.cid, now)!
 
+  // The link its writer is given to a post's image.
+  const ownLinkTo = (post: Ref, blob: Blob) =>
+    audienceImageUrl(
+      PUBLIC,
+      'feed_fullsize',
+      post.uri,
+      blob.cid,
+      Date.now(),
+      false,
+      true,
+    )!
+
   const putRecord = async (by: Name, value: Record<string, unknown>) => {
     const rkey = TID.nextStr()
     const record = { $type: POST, ...value }
@@ -316,6 +328,7 @@ describe('images of posts in audience spaces', () => {
     network = await TestNetwork.create({
       dbPostgresSchema: 'bsky_tests_audience_media',
     })
+    process.env.MOD_SERVICE_DID = network.bsky.ctx.cfg.modServiceDid
     sc = network.getSeedClient()
     did = {} as Record<Name, DidString>
     for (const name of NAMES) {
@@ -421,6 +434,7 @@ describe('images of posts in audience spaces', () => {
 
   afterAll(async () => {
     for (const name of SETTINGS) delete process.env[name]
+    delete process.env.MOD_SERVICE_DID
     await network?.close()
     await new Promise((done) => syncer?.close(done))
   })
@@ -787,6 +801,8 @@ describe('images of posts in audience spaces', () => {
   describe('an image stops being served', () => {
     const served = async (post: Ref, blob: Blob) =>
       (await get(linkTo(post, blob))).status
+    const servedToWriter = async (post: Ref, blob: Blob) =>
+      (await get(ownLinkTo(post, blob))).status
 
     it('while its post, its space or the image is taken down.', async () => {
       for (const [post, blob] of [
@@ -805,6 +821,34 @@ describe('images of posts in audience spaces', () => {
         expect(await served(p.pics, img.small)).toBe(404)
         expect(await served(p.link, img.thumb)).toBe(404)
       })
+      for (const [src, status, toWriter] of [
+        [network.bsky.ctx.cfg.modServiceDid, 404, 404],
+        [did.alice, 404, 200],
+        [did.bob, 200, 200],
+      ] as const) {
+        const label = {
+          uri: `${space}/${src}/com.atproto.label.record/${TID.nextStr()}`,
+          spaceUri: space,
+          src,
+          subject: p.pics.uri,
+          subjectCid: null,
+          val: '!takedown',
+          cts: new Date().toISOString(),
+          exp: null,
+          indexedAt: new Date().toISOString(),
+        }
+        await db().insertInto('space_label').values(label).execute()
+        try {
+          expect(await served(p.pics, img.small)).toBe(status)
+          expect(await servedToWriter(p.pics, img.small)).toBe(toWriter)
+          expect(await served(p.link, img.thumb)).toBe(200)
+        } finally {
+          await db()
+            .deleteFrom('space_label')
+            .where('uri', '=', label.uri)
+            .execute()
+        }
+      }
       const blob = { did: did.alice, cid: img.small.cid, takedownRef: 'TEST' }
       await db().insertInto('blob_takedown').values(blob).execute()
       try {
@@ -937,11 +981,64 @@ describe('images of posts in audience spaces', () => {
       try {
         expect(await served(p.reply, img.reply)).toBe(404)
         expect(await served(p.pics, img.small)).toBe(200)
+        expect(await servedToWriter(p.reply, img.reply)).toBe(200)
       } finally {
         await sc.follow(did.bob, did.alice)
         await network.processAll()
       }
       expect(await served(p.reply, img.reply)).toBe(200)
+    })
+
+    it('except to the one who wrote its post, by a link made for them.', async () => {
+      const usual = linkTo(p.reply, img.reply)
+      const own = ownLinkTo(p.reply, img.reply)
+      const linksFor = async (who: Name) =>
+        JSON.stringify(await embedOf(who, p.reply)).match(
+          /https?:[^"]+\/audience\/img\/[^"]+/g,
+        ) ?? []
+      expect(own).not.toBe(usual)
+      expect(await linksFor('bob')).toContain(own)
+      expect(await linksFor('alice')).toContain(usual)
+      expect(await linksFor('alice')).not.toContain(own)
+
+      const label = {
+        uri: `${space}/${did.alice}/com.atproto.label.record/${TID.nextStr()}`,
+        spaceUri: space,
+        src: did.alice,
+        subject: p.reply.uri,
+        subjectCid: null,
+        val: '!takedown',
+        cts: new Date().toISOString(),
+        exp: null,
+        indexedAt: new Date().toISOString(),
+      }
+      await db().insertInto('space_label').values(label).execute()
+      try {
+        expect((await get(usual)).status).toBe(404)
+        expect((await get(own)).status).toBe(200)
+        await takedown(p.reply.uri, async () => {
+          expect((await get(own)).status).toBe(404)
+        })
+      } finally {
+        await db()
+          .deleteFrom('space_label')
+          .where('uri', '=', label.uri)
+          .execute()
+      }
+
+      const taken = (takedownRef: string | null) =>
+        db()
+          .updateTable('actor')
+          .set({ takedownRef })
+          .where('did', '=', did.bob)
+          .execute()
+      await taken('TEST')
+      try {
+        expect((await get(own)).status).toBe(404)
+      } finally {
+        await taken(null)
+      }
+      expect((await get(own)).status).toBe(200)
     })
 
     it('once its post is deleted or its space is given up.', async () => {
