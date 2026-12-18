@@ -1,8 +1,14 @@
-import { type DidString, normalizeDatetimeAlways } from '@atproto/syntax'
+import { subsystemLogger } from '@atproto/common'
+import {
+  type DidString,
+  SPACE_URI_PREFIX,
+  normalizeDatetimeAlways,
+} from '@atproto/syntax'
 import {
   AuthRequiredError,
   MethodNotImplementedError,
 } from '@atproto/xrpc-server'
+import { hasServiceToken } from '../../../../auth-verifier.js'
 import type { AppContext } from '../../../../context.js'
 import type { community } from '../../../../lexicons/index.js'
 import { audienceEnabled } from './config.js'
@@ -28,6 +34,30 @@ export const wantsAudiences = (
   !!viewer &&
   req.query.audiences === '1' &&
   !!req.headers.authorization?.startsWith('Bearer ')
+
+const log = subsystemLogger('bsky:audience')
+
+/**
+ * Whether the moderation service is opening posts in audience spaces by their
+ * address, with a token signed by its labeler key. Each time it does is written down.
+ */
+export const moderatesAudiences = (
+  req: { headers: { authorization?: string } },
+  isModLabeler: boolean,
+  method: string,
+  uris: string[],
+) => {
+  const opened = uris.filter((uri) => uri.startsWith(SPACE_URI_PREFIX))
+  const moderates =
+    audienceEnabled() &&
+    isModLabeler &&
+    opened.length > 0 &&
+    hasServiceToken(req)
+  if (moderates) {
+    log.info({ method, uris: opened }, 'moderation opened audience posts')
+  }
+  return moderates
+}
 
 export const verifyServiceToken = async (
   ctx: AppContext,

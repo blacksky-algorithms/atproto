@@ -826,6 +826,74 @@ describe('images of posts in audience spaces', () => {
       expect(asked).toEqual([])
     })
 
+    it('except to the moderation service, by a link made for it alone.', async () => {
+      const usual = linkTo(p.pics, img.small)
+      const theirs = audienceImageUrl(
+        PUBLIC,
+        'feed_fullsize',
+        p.pics.uri,
+        img.small.cid,
+        Date.now(),
+        true,
+      )!
+      expect(theirs).not.toBe(usual)
+      const { headers } = await network.ozone.ctx.appviewAuth(GET_POSTS)
+      const shown = async () => {
+        const url = new URL(`/xrpc/${GET_POSTS}`, network.bsky.url)
+        url.searchParams.append('uris', p.pics.uri)
+        const res = await fetch(url, { headers })
+        const links = JSON.stringify(await res.json()).match(
+          /https?:[^"]+\/audience\/img\/[^"]+/g,
+        )
+        return links ?? []
+      }
+      expect(await shown()).toContain(theirs)
+      expect(await shown()).not.toContain(usual)
+      for (const uri of [p.pics.uri, space]) {
+        await takedown(uri, async () => {
+          expect((await get(usual)).status).toBe(404)
+          expect((await get(theirs)).status).toBe(200)
+          const links = await shown()
+          expect(links.length).toBeGreaterThan(0)
+          for (const link of links) expect((await get(link)).status).toBe(200)
+          expect(await embedOf('bob', p.pics)).toBeUndefined()
+        })
+      }
+      const blob = { did: did.alice, cid: img.small.cid, takedownRef: 'TEST' }
+      await db().insertInto('blob_takedown').values(blob).execute()
+      try {
+        expect((await get(usual)).status).toBe(404)
+        expect((await get(theirs)).status).toBe(200)
+      } finally {
+        await db()
+          .deleteFrom('blob_takedown')
+          .where('cid', '=', img.small.cid)
+          .execute()
+      }
+      expect(
+        (await get(theirs.replace(img.small.cid, img.unused.cid))).status,
+      ).toBe(404)
+
+      const row = await db()
+        .selectFrom('space_post')
+        .selectAll()
+        .where('uri', '=', p.pics.uri)
+        .executeTakeFirstOrThrow()
+      const { sortAt, ...written } = row
+      expect(sortAt).toBeTruthy()
+      await db()
+        .deleteFrom('space_post')
+        .where('uri', '=', p.pics.uri)
+        .execute()
+      try {
+        expect((await get(usual)).status).toBe(404)
+        expect((await get(theirs)).status).toBe(404)
+      } finally {
+        await db().insertInto('space_post').values(written).execute()
+      }
+      expect((await get(usual)).status).toBe(200)
+    })
+
     it('to one who still has it too.', async () => {
       const link = linkTo(p.pics, img.small)
       const etag = (await get(link)).headers.get('etag') ?? ''

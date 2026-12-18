@@ -97,8 +97,16 @@ const routes: {
   { schema: app.bsky.feed.getFeedGenerators, register: getFeedGenerators },
   { schema: app.bsky.feed.getLikes, register: getLikes },
   { schema: app.bsky.feed.getListFeed, register: getListFeed },
-  { schema: app.bsky.feed.getPostThread, register: getPostThread },
-  { schema: app.bsky.feed.getPosts, register: getPosts },
+  {
+    schema: app.bsky.feed.getPostThread,
+    register: getPostThread,
+    params: { uri: 'at://did:plc:abc/app.bsky.feed.post/1' },
+  },
+  {
+    schema: app.bsky.feed.getPosts,
+    register: getPosts,
+    params: { uris: ['at://did:plc:abc/app.bsky.feed.post/1'] },
+  },
   { schema: app.bsky.feed.getQuotes, register: getQuotes },
   { schema: app.bsky.feed.getRepostedBy, register: getRepostedBy },
   { schema: app.bsky.feed.getSuggestedFeeds, register: getFeedSuggestedFeeds },

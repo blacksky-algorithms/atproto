@@ -18,7 +18,10 @@ import {
 } from '../../../../pipeline.js'
 import { postUriToThreadgateUri } from '../../../../util/uris.js'
 import type { Views } from '../../../../views/index.js'
-import { wantsAudiences } from '../../../community/blacksky/audience/util.js'
+import {
+  moderatesAudiences,
+  wantsAudiences,
+} from '../../../community/blacksky/audience/util.js'
 import { ATPROTO_REPO_REV, resHeaders } from '../../../util.js'
 
 export default function (server: Server, ctx: AppContext) {
@@ -36,8 +39,13 @@ export default function (server: Server, ctx: AppContext) {
       paramsParseLoose: true,
     },
     handler: async ({ params, auth, req, res }) => {
-      const { viewer, includeTakedowns, include3pBlocks, skipViewerBlocks } =
-        ctx.authVerifier.parseCreds(auth)
+      const {
+        viewer,
+        includeTakedowns,
+        include3pBlocks,
+        skipViewerBlocks,
+        isModLabeler,
+      } = ctx.authVerifier.parseCreds(auth)
       const labelers = ctx.reqLabelers(req)
       const hydrateCtx = await ctx.hydrator.createContext({
         xrpcEndpoint: app.bsky.feed.getPostThread.$lxm,
@@ -45,6 +53,12 @@ export default function (server: Server, ctx: AppContext) {
         viewer,
         audiences: wantsAudiences(req, viewer),
         audienceQuotes: true,
+        audienceModerator: moderatesAudiences(
+          req,
+          isModLabeler,
+          app.bsky.feed.getPostThread.$lxm,
+          [params.uri],
+        ),
         includeTakedowns,
         include3pBlocks,
         skipViewerBlocks,

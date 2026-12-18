@@ -11,7 +11,10 @@ import { app } from '../../../../lexicons/index.js'
 import { createPipeline } from '../../../../pipeline.js'
 import { uriToDid as creatorFromUri } from '../../../../util/uris.js'
 import type { Views } from '../../../../views/index.js'
-import { wantsAudiences } from '../../../community/blacksky/audience/util.js'
+import {
+  moderatesAudiences,
+  wantsAudiences,
+} from '../../../community/blacksky/audience/util.js'
 import { resHeaders } from '../../../util.js'
 
 export default function (server: Server, ctx: AppContext) {
@@ -32,14 +35,30 @@ export default function (server: Server, ctx: AppContext) {
       paramsParseLoose: true,
     },
     handler: async ({ params, auth, req }) => {
-      const viewer = auth.credentials.iss
+      const {
+        viewer,
+        includeTakedowns,
+        include3pBlocks,
+        skipViewerBlocks,
+        isModLabeler,
+      } = ctx.authVerifier.parseCreds(auth)
       const labelers = ctx.reqLabelers(req)
+      const moderator = moderatesAudiences(
+        req,
+        isModLabeler,
+        app.bsky.feed.getPosts.$lxm,
+        params.uris,
+      )
       const hydrateCtx = await ctx.hydrator.createContext({
         xrpcEndpoint: app.bsky.feed.getPosts.$lxm,
         labelers,
         viewer,
         audiences: wantsAudiences(req, viewer),
         audienceQuotes: true,
+        audienceModerator: moderator,
+        includeTakedowns,
+        include3pBlocks,
+        skipViewerBlocks,
       })
 
       const results = await getPosts({ ...params, hydrateCtx }, ctx)

@@ -2531,6 +2531,8 @@ export class Hydrator {
       audiences?: boolean
       /** Lets them open, by its address, a post that quotes one of theirs. */
       audienceQuotes?: boolean
+      /** Lets the moderation service open what is held, by its address. */
+      audienceModerator?: boolean
     },
   >(vals: V): Promise<HydrateCtx & { viewer: V['viewer'] }> {
     // ensures we're only apply labelers that exist and are not taken down
@@ -2561,11 +2563,12 @@ export class Hydrator {
       features: vals.features || this.config.featureGatesClient.scope({}),
       xrpcEndpoint: vals.xrpcEndpoint,
       audience:
-        vals.audiences && vals.viewer
+        (vals.audiences || vals.audienceModerator) && vals.viewer
           ? new AudienceReads(
               this.dataplane,
               serviceRefToDid(vals.viewer),
               !!vals.audienceQuotes,
+              !!vals.audienceModerator,
             )
           : undefined,
     })
@@ -2580,6 +2583,7 @@ export class Hydrator {
     return this.dataplane.getAudienceThread({
       ...req,
       viewerDid: ctx.audience?.viewer,
+      moderator: ctx.audience?.moderator,
     })
   }
 
