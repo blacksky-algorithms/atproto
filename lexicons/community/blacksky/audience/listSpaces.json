@@ -1,0 +1,48 @@
+{
+  "lexicon": 1,
+  "id": "community.blacksky.audience.listSpaces",
+  "defs": {
+    "main": {
+      "type": "query",
+      "description": "List current audience spaces, for a syncer. Requires service auth from an allowed syncer.",
+      "parameters": {
+        "type": "params",
+        "properties": {
+          "spaceType": { "type": "string", "format": "nsid" },
+          "spaceDid": { "type": "string", "format": "did" },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000,
+            "default": 500
+          },
+          "cursor": { "type": "string" }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": ["spaces"],
+          "properties": {
+            "cursor": { "type": "string" },
+            "spaces": {
+              "type": "array",
+              "items": { "type": "ref", "ref": "#spaceItem" }
+            }
+          }
+        }
+      }
+    },
+    "spaceItem": {
+      "type": "object",
+      "required": ["space"],
+      "properties": {
+        "space": {
+          "type": "string",
+          "description": "The space, as a space-ref."
+        }
+      }
+    }
+  }
+}

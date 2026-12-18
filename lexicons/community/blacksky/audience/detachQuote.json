@@ -1,0 +1,29 @@
+{
+  "lexicon": 1,
+  "id": "community.blacksky.audience.detachQuote",
+  "defs": {
+    "main": {
+      "type": "procedure",
+      "description": "Detach the caller's post from an audience post that quotes it, or attach it again.",
+      "input": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": ["post"],
+          "properties": {
+            "post": {
+              "type": "string",
+              "description": "The audience post that quotes the caller's post."
+            },
+            "detached": { "type": "boolean", "default": true }
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": { "type": "object", "properties": {} }
+      },
+      "errors": [{ "name": "NotFound" }]
+    }
+  }
+}

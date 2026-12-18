@@ -1,0 +1,30 @@
+{
+  "lexicon": 1,
+  "id": "community.blacksky.audience.getSpace",
+  "defs": {
+    "main": {
+      "type": "query",
+      "description": "Get an account's current audience space, if the caller may read it.",
+      "parameters": {
+        "type": "params",
+        "required": ["actor"],
+        "properties": {
+          "actor": { "type": "string", "format": "did" },
+          "audience": {
+            "type": "string",
+            "knownValues": ["mutuals"],
+            "default": "mutuals"
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "ref",
+          "ref": "community.blacksky.audience.defs#spaceView"
+        }
+      },
+      "errors": [{ "name": "NotFound" }]
+    }
+  }
+}

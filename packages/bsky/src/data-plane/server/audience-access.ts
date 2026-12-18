@@ -1,0 +1,38 @@
+import { type RawBuilder, type SqlBool, sql } from 'kysely'
+
+/**
+ * A DID as SQL: a column of the enclosing query or a bound value. The table
+ * aliases used below (af, ab, alb, al, ali, aa) must not be used by a caller.
+ */
+export type DidSql = RawBuilder<unknown>
+
+export const boundDid = (did: string): DidSql => sql`${did}::varchar`
+
+const follows = (from: DidSql, to: DidSql) => sql<SqlBool>`exists (
+  select 1 from follow af
+  where af.creator = ${from} and af."subjectDid" = ${to})`
+
+// An entry counts only when the list's owner wrote it.
+export const blocks = (from: DidSql, to: DidSql) => sql<SqlBool>`(exists (
+    select 1 from actor_block ab
+    where ab.creator = ${from} and ab."subjectDid" = ${to})
+  or exists (
+    select 1 from list_block alb
+    join list al on al.uri = alb."subjectUri"
+    join list_item ali on ali."listUri" = al.uri and ali.creator = al.creator
+    where alb.creator = ${from} and ali."subjectDid" = ${to}))`
+
+export const isActive = (did: DidSql) => sql<SqlBool>`exists (
+  select 1 from actor aa
+  where aa.did = ${did}
+    and aa."takedownRef" is null
+    and coalesce(aa."upstreamStatus", '') in ('', 'active'))`
+
+export const isMutual = (a: DidSql, b: DidSql) => sql<SqlBool>`(
+  ${follows(a, b)} and ${follows(b, a)}
+  and not ${blocks(a, b)} and not ${blocks(b, a)})`
+
+/** The one rule for who may see what an account shares with its mutuals. */
+export const mayAccess = (owner: DidSql, viewer: DidSql) => sql<SqlBool>`(
+  ${isActive(owner)} and ${isActive(viewer)}
+  and (${owner} = ${viewer} or ${isMutual(owner, viewer)}))`
