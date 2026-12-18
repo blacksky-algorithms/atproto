@@ -3023,7 +3023,11 @@ export class Views {
         }
       : new AtUri(notif.uri)
 
-    const author = this.profile(uri.did, state)
+    // In an audience space too, the one who wrote it is not the space's owner.
+    const author = this.profile(
+      inSpace ? uri.did : creatorFromUri(notif.uri),
+      state,
+    )
     if (!author) return
 
     let recordInfo:

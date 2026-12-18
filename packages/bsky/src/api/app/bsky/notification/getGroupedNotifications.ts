@@ -27,6 +27,7 @@ import { events } from '../../../../telemetry/events.js'
 import { uriToAuthorDid, uriToDid } from '../../../../util/uris.js'
 import type { Views } from '../../../../views/index.js'
 import { isPostRecordType } from '../../../../views/types.js'
+import { wantsAudiences } from '../../../community/blacksky/audience/util.js'
 import { isCommunityUri } from '../../../community/blacksky/membership-guard.js'
 import { canViewSpace } from '../../../community/blacksky/tenant-gate.js'
 import { resHeaders } from '../../../util.js'
@@ -98,6 +99,8 @@ export default function (server: Server, ctx: AppContext) {
         labelers,
         viewer,
         features,
+        audiences: wantsAudiences(req, viewer),
+        audienceQuotes: true,
       })
       const body = await runGroupedNotificationList(
         { ...params, hydrateCtx },
@@ -164,12 +167,14 @@ const skeleton = async (
   const viewer = params.hydrateCtx.viewer
   const prefFilters = await getPreferenceFilters(ctx.hydrator, viewer)
   const spaceAccess = new Map<string, Promise<boolean>>()
+  const audiences = !!params.hydrateCtx.audience
   const allowed = async (notification: {
     uri: string
     reasonSubject?: string
   }): Promise<boolean> => {
     const domain = classifyNotificationDomain(notification)
     if (domain.type === 'public') return true
+    if (domain.type === 'audience') return audiences
     if (domain.type === 'invalid' || params.mode !== 'authorized-union') {
       return false
     }
@@ -192,6 +197,7 @@ const skeleton = async (
       cursor,
       limit: rawLimit,
       includeSpaceNotifications: params.mode === 'authorized-union',
+      includeAudienceNotifications: audiences,
     })
     dataplaneFetches++
     itemsFetched += response.notifications.length

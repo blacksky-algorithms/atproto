@@ -11,6 +11,7 @@ import {
   Record,
 } from '../../../proto/bsky_pb.js'
 import {
+  READABLE,
   boundDid,
   mayAccess,
   mayOpenAsQuoted,
@@ -21,7 +22,6 @@ import type { Database } from '../db/index.js'
 import { TimeCidKeyset } from '../db/pagination.js'
 
 const POST = app.bsky.feed.post.$type
-const READABLE = [POST, app.bsky.feed.like.$type, app.bsky.feed.repost.$type]
 const MAX_THREAD_DESCENDANTS = 200
 
 type RecordRow = {

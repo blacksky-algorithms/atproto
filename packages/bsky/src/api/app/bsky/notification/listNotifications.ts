@@ -17,6 +17,7 @@ import {
 import type { Notification } from '../../../../proto/bsky_pb.js'
 import { uriToAuthorDid } from '../../../../util/uris.js'
 import { isPostRecordType } from '../../../../views/types.js'
+import { wantsAudiences } from '../../../community/blacksky/audience/util.js'
 import { canViewSpace } from '../../../community/blacksky/tenant-gate.js'
 import { fillPage, resHeaders } from '../../../util.js'
 import { classifyNotificationDomain } from './domain.js'
@@ -94,6 +95,8 @@ export default function (server: Server, ctx: AppContext) {
         labelers,
         viewer,
         xrpcEndpoint: app.bsky.notification.listNotifications.$lxm,
+        audiences: wantsAudiences(req, viewer),
+        audienceQuotes: true,
       })
       const result = await runNotificationList(
         { ...params, hydrateCtx },
@@ -146,8 +149,11 @@ export async function paginateNotifications(opts: {
   limit: number
   viewer: string
   mode: NotificationListMode
+  /** Also what the viewer may be told of in audience spaces. */
+  audiences?: boolean
 }) {
   const { ctx, reasons, limit, viewer, mode } = opts
+  const includeAudienceNotifications = !!opts.audiences
   const disabledReasons = opts.disabledReasons ?? new Set<string>()
   if (mode === 'public-only' && !reasons && disabledReasons.size === 0) {
     const res = await ctx.hydrator.dataplane.getNotifications({
@@ -155,6 +161,7 @@ export async function paginateNotifications(opts: {
       cursor: opts.cursor,
       limit,
       includeSpaceNotifications: false,
+      includeAudienceNotifications,
     })
     return {
       notifications: res.notifications,
@@ -178,6 +185,7 @@ export async function paginateNotifications(opts: {
       cursor: nextCursor,
       limit: batchLimit,
       includeSpaceNotifications: mode === 'authorized-union',
+      includeAudienceNotifications,
     })
     if (res.notifications.length === 0) {
       return { notifications: toReturn, cursor: undefined }
@@ -199,7 +207,9 @@ export async function paginateNotifications(opts: {
       consumed++
       consumedCursor = notification.timestamp?.toDate().toISOString()
       const domain = domains[index]
-      let allowed = domain.type === 'public'
+      let allowed =
+        domain.type === 'public' ||
+        (domain.type === 'audience' && includeAudienceNotifications)
       if (mode === 'authorized-union' && domain.type === 'space') {
         const decision = access.get(domain.spaceUri)
         allowed = decision ? await decision : false
@@ -247,6 +257,7 @@ const skeleton = async (
     limit: params.limit,
     viewer,
     mode: params.mode,
+    audiences: !!params.hydrateCtx.audience,
   })
   // @NOTE for the first page of results if there's no last-seen time, consider top notification unread
   // rather than all notifications. bit of a hack to be more graceful when seen times are out of sync.

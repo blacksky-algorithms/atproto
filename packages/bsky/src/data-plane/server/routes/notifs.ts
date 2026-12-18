@@ -14,6 +14,12 @@ import {
   NotificationPreferences,
 } from '../../../proto/bsky_pb.js'
 import { Namespaces } from '../../../stash.js'
+import {
+  type DidSql,
+  boundDid,
+  mayBeTold,
+  outsideSpaces,
+} from '../audience-access.js'
 import type { Database } from '../db/index.js'
 import { IsoSortAtKey } from '../db/pagination.js'
 import { countAll, notSoftDeletedClause } from '../db/util.js'
@@ -21,6 +27,7 @@ import { countAll, notSoftDeletedClause } from '../db/util.js'
 export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
   async getNotifications(req) {
     const { actorDid, limit, cursor, includeSpaceNotifications } = req
+    const told = toldClause('notif', boundDid(actorDid), req)
     const { ref } = db.db.dynamic
 
     let builder = db.db
@@ -29,6 +36,7 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
       .where(eligibleSubjectClause)
       .$if(!includeSpaceNotifications, (qb) => qb.where(publicOnlyClause))
       .$if(includeSpaceNotifications, (qb) => qb.where(liveSpaceRecordClause))
+      .where(told)
       .select([
         'notif.author as authorDid',
         'notif.recordUri as uri',
@@ -63,6 +71,7 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
 
   async getNotificationsV2(req) {
     const { actorDid, feed, limit, cursor, includeSpaceNotifications } = req
+    const told = toldClause('notif', boundDid(actorDid), req)
     const { ref } = db.db.dynamic
 
     let builder = db.db
@@ -71,6 +80,7 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
       .where(eligibleSubjectClause)
       .$if(!includeSpaceNotifications, (qb) => qb.where(publicOnlyClause))
       .$if(includeSpaceNotifications, (qb) => qb.where(liveSpaceRecordClause))
+      .where(told)
       .select([
         'notif.author as authorDid',
         'notif.recordUri as uri',
@@ -149,6 +159,7 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
   async getUnreadNotificationCount(req) {
     const { actorDid } = req
     const allowedSpaceUris = req.allowedSpaceUris ?? []
+    const told = toldClause('notification', boundDid(actorDid), req)
     const { ref } = db.db.dynamic
     const lastSeenRes = await db.db
       .selectFrom('actor_state')
@@ -198,8 +209,10 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
           )
         )`,
       )
+      .where(told)
       .where(
         sql<boolean>`(
+          starts_with(notification."recordUri", 'at:space/') OR
           CASE split_part(notification."recordUri", '/', 4)
             WHEN 'space' THEN true
             WHEN 'app.bsky.feed.like' THEN EXISTS (SELECT 1 FROM "like" l WHERE l.uri = notification."recordUri" AND l."takedownRef" IS NULL)
@@ -368,6 +381,7 @@ export const notificationPreferencesLexToProtobuf = (
 // that exists only in a typed table surfaces in either list.
 const eligibleSubjectClause = sql<boolean>`(
     notif."reasonSubject" IS NULL OR
+    starts_with(notif."reasonSubject", 'at:space/') OR
     CASE split_part(notif."reasonSubject", '/', 4)
       WHEN 'space' THEN EXISTS (
         SELECT 1 FROM community_post cp
@@ -414,3 +428,19 @@ const liveSpaceRecordClause = sql<boolean>`(
       AND cp.moderation_flagged_at IS NULL
   )
 )`
+
+// What touches an audience space is listed only when asked for, and only as
+// far as `viewer` may be told of it.
+const toldClause = (
+  table: 'notif' | 'notification',
+  viewer: DidSql,
+  req: { includeAudienceNotifications?: boolean },
+) => {
+  const record = sql.ref(`${table}.recordUri`)
+  const subject = sql.ref(`${table}.reasonSubject`)
+  const reason = sql.ref(`${table}.reason`)
+  const outside = outsideSpaces(record, subject)
+  return req.includeAudienceNotifications
+    ? sql<boolean>`(${outside} or ${mayBeTold(record, subject, viewer, reason)})`
+    : outside
+}
