@@ -1,4 +1,12 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest'
 import { TID, cidForCbor } from '@atproto/common'
 import { RecordRef, type SeedClient, TestNetwork } from '@atproto/dev-env'
 import type { AtUriString, DidString, HandleString } from '@atproto/syntax'
@@ -2513,6 +2521,220 @@ describe('reading audience spaces', () => {
     })
   })
 
+  describe('what a moderator takes down', () => {
+    const UPDATE = 'com.atproto.admin.updateSubjectStatus'
+    const STATUS = 'com.atproto.admin.getSubjectStatus'
+    type Headers = Record<string, string>
+    const record = ({ uri, cid }: Ref) => ({
+      $type: 'com.atproto.repo.strongRef',
+      uri,
+      cid,
+    })
+    const whole = (space?: string) => ({
+      $type: 'community.blacksky.audience.defs#spaceRef',
+      space,
+    })
+    const decide = async (
+      subject: Body,
+      applied: boolean,
+      headers: Headers = network.bsky.adminAuthHeaders(),
+      ref: string | undefined = 'MOD',
+    ) => {
+      const res = await fetch(new URL(`/xrpc/${UPDATE}`, network.bsky.url), {
+        method: 'POST',
+        headers: { ...headers, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          subject,
+          takedown: { applied, ref: applied ? ref : undefined },
+        }),
+      })
+      return res.status
+    }
+    const status = async (uri: string) => {
+      const url = new URL(`/xrpc/${STATUS}`, network.bsky.url)
+      url.searchParams.set('uri', uri)
+      const res = await fetch(url, {
+        headers: network.bsky.adminAuthHeaders(),
+      })
+      return { status: res.status, ...(await res.json()) }
+    }
+    const refused = () =>
+      network.bsky.db.db
+        .selectFrom('space_takedown')
+        .select(['uri', 'takedownRef'])
+        .orderBy('uri')
+        .execute()
+    const forBoth = async (ref: Written, by: Name, seen: unknown) => {
+      for (const who of ['bob', 'alice'] as const) {
+        expect(await seenOn(who, ref, by)).toEqual(seen)
+      }
+    }
+
+    afterEach(async () => {
+      await network.bsky.db.db.deleteFrom('space_takedown').execute()
+    })
+
+    it('hides a post from everyone, its author too, until that is lifted.', async () => {
+      expect(await decide(record(p.a5), true)).toBe(200)
+      await forBoth(p.a5, 'alice', nowhere)
+      await forBoth(p.a1, 'alice', everywhere())
+      expect(await refused()).toEqual([{ uri: p.a5.uri, takedownRef: 'MOD' }])
+      expect(await status(p.a5.uri)).toMatchObject({
+        status: 200,
+        subject: { uri: p.a5.uri, cid: p.a5.cid },
+        takedown: { applied: true, ref: 'MOD' },
+      })
+
+      expect(await decide(record(p.a5), false)).toBe(200)
+      await forBoth(p.a5, 'alice', everywhere())
+      expect(await refused()).toEqual([])
+      expect((await status(p.a5.uri)).takedown).toEqual({ applied: false })
+    })
+
+    it('keeps one decision for each, the last one made.', async () => {
+      const admin = network.bsky.adminAuthHeaders()
+      expect(await decide(record(p.a5), true)).toBe(200)
+      expect(await decide(record(p.a5), true, admin, 'AGAIN')).toBe(200)
+      expect(await decide(record(p.a5), true, admin, '')).toBe(200)
+      expect(await refused()).toEqual([
+        { uri: p.a5.uri, takedownRef: 'TAKEDOWN' },
+      ])
+      expect(await decide(record(p.a1), false)).toBe(200)
+      expect(await refused()).toHaveLength(1)
+    })
+
+    it('hides a whole space.', async () => {
+      expect(await decide(whole(aliceSpace), true)).toBe(200)
+      await forBoth(p.a1, 'alice', nowhere)
+      await forBoth(p.b1, 'bob', nowhere)
+      expect(await refused()).toEqual([{ uri: aliceSpace, takedownRef: 'MOD' }])
+      expect(await getPosts('alice', [pub.hal.uri])).toHaveLength(1)
+      expect(await status(aliceSpace)).toMatchObject({
+        status: 200,
+        subject: {
+          $type: 'community.blacksky.audience.defs#spaceRef',
+          space: aliceSpace,
+        },
+        takedown: { applied: true, ref: 'MOD' },
+      })
+      expect(await decide(record(p.a5), true)).toBe(200)
+      expect(await decide(record(p.a5), false)).toBe(200)
+      await forBoth(p.a5, 'alice', nowhere)
+
+      expect(await decide(whole(aliceSpace), false)).toBe(200)
+      await forBoth(p.a1, 'alice', everywhere())
+      expect(await refused()).toEqual([])
+      expect((await status(aliceSpace)).takedown).toEqual({ applied: false })
+    })
+
+    it('takes only an audience space as a whole space.', async () => {
+      const elsewhere = `at:space/${did.alice}/community.blacksky.other/main`
+      for (const space of [elsewhere, `${aliceSpace}/more`, p.a1.uri, '']) {
+        expect(await decide(whole(space), true)).toBe(400)
+      }
+      expect(await decide(whole(), true)).toBe(400)
+      for (const uri of [
+        aliceSpace,
+        elsewhere,
+        `${elsewhere}/${did.bob}/app.bsky.feed.post/3kabc2defgh2a`,
+        `${p.a1.uri}#part`,
+        `${p.a1.uri}#/text`,
+      ]) {
+        for (const applied of [true, false]) {
+          expect(await decide(record({ uri, cid: p.a1.cid }), applied)).toBe(
+            400,
+          )
+        }
+      }
+      expect((await status(elsewhere)).status).toBe(400)
+      expect(
+        await decide({ $type: 'community.blacksky.other#ref' }, true),
+      ).toBe(400)
+      expect(await refused()).toEqual([])
+    })
+
+    it('holds for a post that has not come yet.', async () => {
+      const db = network.bsky.db.db
+      const late = await post(aliceSpace, 'alice', 58, 'alice, later')
+      const held = (table: 'space_record' | 'space_post') =>
+        db.selectFrom(table).selectAll().where('uri', '=', late.uri)
+      const rows = {
+        record: await held('space_record').executeTakeFirstOrThrow(),
+        post: await held('space_post').executeTakeFirstOrThrow(),
+      }
+      const { sortAt, ...written } = rows.post
+      expect(sortAt).toBeTruthy()
+      try {
+        await forBoth(late, 'alice', everywhere())
+        await db.deleteFrom('space_post').where('uri', '=', late.uri).execute()
+        await db
+          .deleteFrom('space_record')
+          .where('uri', '=', late.uri)
+          .execute()
+        expect(await decide(record(late), true)).toBe(200)
+        expect(await status(late.uri)).toMatchObject({
+          status: 400,
+          error: 'NotFound',
+        })
+        expect(await refused()).toEqual([{ uri: late.uri, takedownRef: 'MOD' }])
+
+        await db.insertInto('space_record').values(rows.record).execute()
+        await db.insertInto('space_post').values(written).execute()
+        await forBoth(late, 'alice', nowhere)
+        expect((await status(late.uri)).takedown).toEqual({
+          applied: true,
+          ref: 'MOD',
+        })
+        expect(await decide(record(late), false)).toBe(200)
+        await forBoth(late, 'alice', everywhere())
+      } finally {
+        await db.deleteFrom('space_post').where('uri', '=', late.uri).execute()
+        await db
+          .deleteFrom('space_record')
+          .where('uri', '=', late.uri)
+          .execute()
+      }
+    })
+
+    it('is done by the moderation service, and by no one else.', async () => {
+      const service = await network.ozone.ctx.appviewAuth(UPDATE)
+      expect(await decide(record(p.a5), true, service.headers)).toBe(200)
+      await forBoth(p.a5, 'alice', nowhere)
+      expect(await decide(record(p.a5), false, service.headers)).toBe(200)
+
+      const user = await network.serviceHeaders(did.alice, UPDATE)
+      for (const headers of [user, {}]) {
+        expect(await decide(record(p.a1), true, headers)).toBe(401)
+        expect(await decide(whole(aliceSpace), true, headers)).toBe(401)
+      }
+      expect(await refused()).toEqual([])
+    })
+
+    it('leaves what is public where it was.', async () => {
+      const db = network.bsky.db.db
+      const marked = async () =>
+        (
+          await db
+            .selectFrom('record')
+            .select('takedownRef')
+            .where('uri', '=', pub.hal.uri)
+            .executeTakeFirstOrThrow()
+        ).takedownRef
+      try {
+        expect(await decide(record(pub.hal), true)).toBe(200)
+        expect(await marked()).toBe('MOD')
+        expect(await refused()).toEqual([])
+        expect(await status(pub.hal.uri)).toMatchObject({
+          status: 200,
+          takedown: { applied: true, ref: 'MOD' },
+        })
+      } finally {
+        expect(await decide(record(pub.hal), false)).toBe(200)
+      }
+      expect(await marked()).toBeNull()
+    })
+  })
+
   describe('a former mutual', () => {
     beforeAll(async () => {
       await sc.unfollow(did.frank, did.alice)
@@ -2624,23 +2846,6 @@ describe('reading audience spaces', () => {
       })
       return res.status
     }
-
-    it('refuses to take down a record in a space.', async () => {
-      const status = await send(
-        'com.atproto.admin.updateSubjectStatus',
-        network.bsky.adminAuthHeaders(),
-        {
-          subject: {
-            $type: 'com.atproto.repo.strongRef',
-            uri: p.a1.uri,
-            cid: p.a1.cid,
-          },
-          takedown: { applied: true, ref: 'test' },
-        },
-      )
-      expect(status).toBe(400)
-      expect(await seenOn('bob', p.a1, 'alice')).toEqual(everywhere())
-    })
 
     it('refuses to bookmark a post in a space.', async () => {
       const nsid = 'app.bsky.bookmark.createBookmark'

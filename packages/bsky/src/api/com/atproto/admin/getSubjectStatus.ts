@@ -1,6 +1,9 @@
+import { asUnknown$TypedObject } from '@atproto/lex-schema'
+import { SPACE_URI_PREFIX } from '@atproto/syntax'
 import { InvalidRequestError, type Server } from '@atproto/xrpc-server'
 import type { AppContext } from '../../../../context.js'
-import { com } from '../../../../lexicons/index.js'
+import { com, community } from '../../../../lexicons/index.js'
+import { parseAudienceSpace } from '../../../community/blacksky/audience/space.js'
 
 export default function (server: Server, ctx: AppContext) {
   server.add(com.atproto.admin.getSubjectStatus, {
@@ -29,6 +32,25 @@ export default function (server: Server, ctx: AppContext) {
             applied: res.takenDown,
             ref: res.takedownRef ? 'TAKEDOWN' : undefined,
           },
+        }
+      } else if (uri?.startsWith(SPACE_URI_PREFIX)) {
+        const res = await ctx.dataplane.getRecordTakedown({ recordUri: uri })
+        const takedown = {
+          applied: res.takenDown,
+          ref: res.takedownRef || undefined,
+        }
+        if (parseAudienceSpace(uri)) {
+          body = {
+            subject: asUnknown$TypedObject(
+              community.blacksky.audience.defs.spaceRef.$build({ space: uri }),
+            ),
+            takedown,
+          }
+        } else if (res.cid) {
+          body = {
+            subject: { $type: 'com.atproto.repo.strongRef', uri, cid: res.cid },
+            takedown,
+          }
         }
       } else if (uri) {
         const res = await ctx.hydrator.getRecord(uri, true)

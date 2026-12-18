@@ -1,5 +1,5 @@
 import type { ServiceImpl } from '@connectrpc/connect'
-import { AtUri } from '@atproto/syntax'
+import { AtUri, SPACE_URI_PREFIX } from '@atproto/syntax'
 import type { Service } from '../../../proto/bsky_connect.js'
 import type { Database } from '../db/index.js'
 
@@ -55,6 +55,25 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
 
   async getRecordTakedown(req) {
     const { recordUri } = req
+    if (recordUri.startsWith(SPACE_URI_PREFIX)) {
+      const [refused, held] = await Promise.all([
+        db.db
+          .selectFrom('space_takedown')
+          .where('uri', '=', recordUri)
+          .select('takedownRef')
+          .executeTakeFirst(),
+        db.db
+          .selectFrom('space_record')
+          .where('uri', '=', recordUri)
+          .select('cid')
+          .executeTakeFirst(),
+      ])
+      return {
+        takenDown: !!refused,
+        takedownRef: refused?.takedownRef,
+        cid: held?.cid,
+      }
+    }
     const res = await db.db
       .selectFrom(takedownTableForUri(recordUri))
       .where('uri', '=', recordUri)
@@ -89,6 +108,21 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
 
   async takedownRecord(req) {
     const { recordUri, ref } = req
+    // A space, or a record in one, is refused here whether or not it has
+    // arrived, and stays so until this is lifted.
+    if (recordUri.startsWith(SPACE_URI_PREFIX)) {
+      const takedownRef = ref || 'TAKEDOWN'
+      await db.db
+        .insertInto('space_takedown')
+        .values({
+          uri: recordUri,
+          takedownRef,
+          createdAt: (req.seen?.toDate() ?? new Date()).toISOString(),
+        })
+        .onConflict((oc) => oc.column('uri').doUpdateSet({ takedownRef }))
+        .execute()
+      return
+    }
     await db.db
       .updateTable(takedownTableForUri(recordUri))
       .set({ takedownRef: ref || 'TAKEDOWN' })
@@ -116,6 +150,13 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
 
   async untakedownRecord(req) {
     const { recordUri } = req
+    if (recordUri.startsWith(SPACE_URI_PREFIX)) {
+      await db.db
+        .deleteFrom('space_takedown')
+        .where('uri', '=', recordUri)
+        .execute()
+      return
+    }
     await db.db
       .updateTable(takedownTableForUri(recordUri))
       .set({ takedownRef: null })

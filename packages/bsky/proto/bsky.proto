@@ -1636,6 +1636,8 @@ message GetRecordTakedownRequest {
 message GetRecordTakedownResponse {
   bool taken_down = 1;
   string takedown_ref = 2;
+  // Of a record in a space, when it is held.
+  string cid = 3;
 }
 
 
