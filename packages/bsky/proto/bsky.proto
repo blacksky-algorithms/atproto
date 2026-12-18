@@ -2138,6 +2138,7 @@ service Service {
   rpc GetAudienceRecords(GetAudienceRecordsRequest) returns (GetAudienceRecordsResponse);
   rpc GetAudienceThread(GetAudienceThreadRequest) returns (GetThreadResponse);
   rpc GetAudienceEngagement(GetAudienceEngagementRequest) returns (GetAudienceEngagementResponse);
+  rpc GetAudienceBlob(GetAudienceBlobRequest) returns (GetAudienceBlobResponse);
 }
 
 
@@ -2435,6 +2436,18 @@ message GetAudienceEngagementRequest {
 message GetAudienceEngagementResponse {
   repeated string uris = 1;
   string cursor = 2;
+}
+
+// Whether a blob that a record in an audience space attaches may be served.
+message GetAudienceBlobRequest {
+  string record_uri = 1;
+  string cid = 2;
+}
+
+message GetAudienceBlobResponse {
+  bool servable = 1;
+  string space_uri = 2;
+  string did = 3;
 }
 
 message GetAudienceThreadRequest {

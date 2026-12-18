@@ -13,6 +13,7 @@ import { Client } from '@atproto/lex-client'
 import { createServer } from '@atproto/xrpc-server'
 import { safeFetchWrap } from '@atproto-labs/fetch-node'
 import { createBlobDispatcher } from './api/blob-dispatcher.js'
+import * as audienceMedia from './api/community/blacksky/audience/media.js'
 import API, {
   blobResolver,
   external,
@@ -203,6 +204,15 @@ export class BskyAppView {
       threadTagsHide: [...config.threadTagsHide],
       visibilityTagHide: config.visibilityTagHide,
       visibilityTagRankPrefix: config.visibilityTagRankPrefix,
+      audienceImage: (preset, recordUri, cid) =>
+        audienceMedia.audienceImageUrl(
+          config.publicUrl,
+          preset,
+          recordUri,
+          cid,
+        ),
+      audienceVideo: (recordUri, cid) =>
+        audienceMedia.audienceVideoUrls(videoUriBuilder, recordUri, cid),
     })
 
     const bsyncClient = createBsyncClient({
@@ -319,6 +329,7 @@ export class BskyAppView {
     app.use(wellKnown.createRouter(ctx))
     app.use(blobResolver.createMiddleware(ctx))
     app.use(imageServer.createMiddleware(ctx, { prefix: '/img/' }))
+    app.use(audienceMedia.createMiddleware(ctx))
 
     if (config.dataplaneUrls.length > 0 || config.dataplaneUrlsEtcdKeyPrefix) {
       app.use(sitemap.createRouter(ctx))

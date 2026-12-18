@@ -1,5 +1,5 @@
 import { HOUR, MINUTE, dedupeStrs, mapDefined } from '@atproto/common'
-import { getBlobCidString } from '@atproto/lex-data'
+import { type BlobRef, getBlobCidString } from '@atproto/lex-data'
 import {
   type $Typed,
   type Un$Typed,
@@ -41,7 +41,7 @@ import {
   getStarterPackUriFromNotification,
   parseString,
 } from '../hydration/util.js'
-import type { ImageUriBuilder } from '../image/uri.js'
+import type { ImagePreset, ImageUriBuilder } from '../image/uri.js'
 import { app, site } from '../lexicons/index.js'
 import { viewsLogger } from '../logger.js'
 import type { Notification } from '../proto/bsky_pb.js'
@@ -195,6 +195,15 @@ export class Views {
       threadTagsHide: readonly string[]
       visibilityTagHide: string
       visibilityTagRankPrefix: string
+      audienceImage?: (
+        preset: ImagePreset,
+        recordUri: string,
+        cid: string,
+      ) => UriString | undefined
+      audienceVideo?: (
+        recordUri: string,
+        cid: string,
+      ) => { playlist: UriString; thumbnail: UriString } | undefined
     },
   ) {}
 
@@ -2310,17 +2319,79 @@ export class Views {
     state: HydrationState,
     depth: number,
   ): $Typed<EmbedView> | undefined {
-    if (isExternalEmbedType(embed)) {
-      const external = { ...embed.external, thumb: undefined }
-      return this.externalEmbed(
+    if (isRecordEmbedType(embed)) {
+      return this.recordEmbed(postUri, embed, state, depth)
+    } else if (isRecordWithMediaType(embed)) {
+      const media = this.spaceMedia(postUri, embed.media, state)
+      if (!media) return this.recordEmbed(postUri, embed.record, state, depth)
+      return app.bsky.embed.recordWithMedia.view.$build({
+        media,
+        record: this.recordEmbed(postUri, embed.record, state, depth, false),
+      })
+    }
+    return this.spaceMedia(postUri, embed, state)
+  }
+
+  private spaceMedia(
+    postUri: AtUriString,
+    embed: $Typed<Embed> | Unknown$TypedObject,
+    state: HydrationState,
+  ):
+    | $Typed<ImagesEmbedView>
+    | $Typed<GalleryEmbedView>
+    | $Typed<ExternalEmbedView>
+    | $Typed<VideoEmbedView>
+    | undefined {
+    const link = (preset: ImagePreset, blob: BlobRef) =>
+      this.opts.audienceImage?.(preset, postUri, getBlobCidString(blob))
+    const both = (blob: BlobRef) => {
+      const thumb = link('feed_thumbnail', blob)
+      const fullsize = link('feed_fullsize', blob)
+      return thumb && fullsize ? { thumb, fullsize } : undefined
+    }
+    if (isImagesEmbedType(embed)) {
+      const images = mapDefined(embed.images, (img) => {
+        const links = both(img.image)
+        return links && { ...links, alt: img.alt, aspectRatio: img.aspectRatio }
+      })
+      if (images.length !== embed.images.length) return undefined
+      return app.bsky.embed.images.view.$build({ images })
+    } else if (isGalleryEmbedType(embed)) {
+      const shown = embed.items.slice(0, GALLERY_SOFT_LIMIT)
+      const items = mapDefined(shown, (item) => {
+        const links = isGalleryImageEmbedType(item) && both(item.image)
+        if (!links || !isGalleryImageEmbedType(item)) return undefined
+        return app.bsky.embed.gallery.viewImage.$build({
+          thumbnail: links.thumb,
+          fullsize: links.fullsize,
+          alt: item.alt,
+          aspectRatio: item.aspectRatio,
+        })
+      })
+      if (!items.length) return undefined
+      return app.bsky.embed.gallery.view.$build({ items })
+    } else if (isExternalEmbedType(embed)) {
+      const { thumb, ...external } = embed.external
+      const view = this.externalEmbed(
         creatorFromUri(postUri),
         { ...embed, external },
         state,
       )
-    } else if (isRecordEmbedType(embed)) {
-      return this.recordEmbed(postUri, embed, state, depth)
-    } else if (isRecordWithMediaType(embed)) {
-      return this.recordEmbed(postUri, embed.record, state, depth)
+      const own = thumb && link('feed_thumbnail', thumb)
+      return own
+        ? { ...view, external: { ...view.external, thumb: own } }
+        : view
+    } else if (isVideoEmbedType(embed) || isCommunityVideoEmbedType(embed)) {
+      const cid = getBlobCidString(embed.video)
+      const links = this.opts.audienceVideo?.(postUri, cid)
+      if (!links) return undefined
+      return app.bsky.embed.video.view.$build({
+        cid,
+        ...links,
+        alt: embed.alt,
+        aspectRatio: embed.aspectRatio,
+        presentation: embed.presentation,
+      })
     }
     return undefined
   }

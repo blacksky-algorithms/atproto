@@ -165,6 +165,26 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
     return { uris: page.items.map((row) => row.uri), cursor: page.cursor }
   },
 
+  async getAudienceBlob(req) {
+    const { recordUri, cid } = req
+    if (!recordUri || !cid) return { servable: false }
+    const res = await sql<{ spaceUri: string; did: string }>`
+      select r."spaceUri", r.did from space_record r
+      join audience_space s on s.uri = r."spaceUri" and s.active
+      where r.uri = ${recordUri}
+        and jsonb_path_exists(
+          r.json::jsonb,
+          '$.** ? (@."$link" == $cid)',
+          jsonb_build_object('cid', ${cid}::text))
+        and not ${takenDown(sql`r.uri`, sql`s.uri`)}
+        and ${mayAccess(sql`s.did`, sql`r.did`)}
+        and not exists (
+          select 1 from blob_takedown bt where bt.did = r.did and bt.cid = ${cid})
+    `.execute(db.db)
+    const found = res.rows.at(0)
+    return { servable: !!found, spaceUri: found?.spaceUri, did: found?.did }
+  },
+
   async getAudienceThread(req) {
     const { postUri, viewerDid, above, below } = req
     if (!viewerDid) return { uris: [] }
