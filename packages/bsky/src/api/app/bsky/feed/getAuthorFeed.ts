@@ -15,6 +15,7 @@ import { createPipeline } from '../../../../pipeline.js'
 import { type CommunityPostView, FeedType } from '../../../../proto/bsky_pb.js'
 import { safePinnedPost, uriToDid } from '../../../../util/uris.js'
 import type { Views } from '../../../../views/index.js'
+import { wantsAudiences } from '../../../community/blacksky/audience/util.js'
 import {
   communityRepostReason,
   feedItemKey,
@@ -44,6 +45,7 @@ export default function (server: Server, ctx: AppContext) {
         xrpcEndpoint: app.bsky.feed.getAuthorFeed.$lxm,
         labelers,
         viewer,
+        audiences: wantsAudiences(req, viewer),
         includeTakedowns,
         skipViewerBlocks,
         features: ctx.featureGatesClient.scope(
@@ -120,6 +122,7 @@ export const skeleton = async (inputs: {
     cursor: params.cursor,
     feedType: FILTER_TO_FEED_TYPE[params.filter],
     includeCommunityPosts: params.isCommunityMember,
+    audienceViewerDid: params.hydrateCtx.audience?.viewer,
   })
 
   let items: FeedItem[] = res.items.map((item) => ({

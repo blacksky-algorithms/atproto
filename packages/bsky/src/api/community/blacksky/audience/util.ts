@@ -13,6 +13,22 @@ export const assertAudienceEnabled = () => {
   }
 }
 
+/**
+ * Whether this request asked for, and may get, posts in audience spaces. Only
+ * a token issued for the viewer counts, never a credential that names them.
+ */
+export const wantsAudiences = (
+  req: {
+    query: Record<string, unknown>
+    headers: { authorization?: string }
+  },
+  viewer: string | null,
+) =>
+  audienceEnabled() &&
+  !!viewer &&
+  req.query.audiences === '1' &&
+  !!req.headers.authorization?.startsWith('Bearer ')
+
 export const verifyServiceToken = async (
   ctx: AppContext,
   reqCtx: Parameters<AppContext['authVerifier']['verifyServiceJwt']>[0],

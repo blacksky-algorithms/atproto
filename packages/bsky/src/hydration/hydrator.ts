@@ -55,6 +55,7 @@ import {
   type ProfileViewerState,
   type ProfileViewerStates,
 } from './actor.js'
+import { AudienceReads, isSpaceUri } from './audience.js'
 import {
   EXTERNAL_HYDRATION_LIMITS,
   type ExternalHydrationLevel,
@@ -128,6 +129,8 @@ import {
 export class HydrateCtx {
   labelers = this.vals.labelers
   viewer = this.vals.viewer !== null ? serviceRefToDid(this.vals.viewer) : null
+  audience =
+    this.vals.audience?.viewer === this.viewer ? this.vals.audience : undefined
   includeTakedowns = this.vals.includeTakedowns
   overrideIncludeTakedownsForActor = this.vals.overrideIncludeTakedownsForActor
   include3pBlocks = this.vals.include3pBlocks
@@ -159,6 +162,7 @@ export type HydrateCtxVals = {
   features: ScopedFeatureGatesClient
   /** Set by handlers from their method's `$lxm`, never from request input. */
   xrpcEndpoint?: HydrationXrpcEndpoint
+  audience?: AudienceReads
 }
 
 export type ListItemSubjectOptOuts = HydrationMap<AtUriString, true>
@@ -702,6 +706,7 @@ export class Hydrator {
       ctx.viewer,
       {
         processDynamicTagsForView: options.processDynamicTagsForView,
+        audience: ctx.audience,
       },
     )
     addPostsToHydrationState(postsLayer0)
@@ -738,6 +743,8 @@ export class Hydrator {
       [...embedPostUrisLayer1, ...additionalRootUris],
       ctx.includeTakedowns,
       state.posts,
+      ctx.viewer,
+      { audience: ctx.audience },
     )
     addPostsToHydrationState(postsLayer1)
 
@@ -755,6 +762,8 @@ export class Hydrator {
         embedPostUrisLayer2,
         ctx.includeTakedowns,
         state.posts,
+        ctx.viewer,
+        { audience: ctx.audience },
       ),
       this.feed.getThreadgatesForPosts([...postUrisWithThreadgates.values()]),
     ])
@@ -838,9 +847,9 @@ export class Hydrator {
       postgates,
       externalState,
     ] = await Promise.all([
-      this.feed.getPostAggregates(allRefs, ctx.viewer),
+      this.feed.getPostAggregates(allRefs, ctx.viewer, ctx.audience),
       ctx.viewer
-        ? this.feed.getPostViewerStates(threadRefs, ctx.viewer)
+        ? this.feed.getPostViewerStates(threadRefs, ctx.viewer, ctx.audience)
         : undefined,
       this.label.getLabelsForSubjects(allPostUris, ctx.labelers),
       this.hydratePostBlocks(posts, ctx, authorsAndKnownLikersRelationships, {
@@ -979,6 +988,9 @@ export class Hydrator {
     const posts = await this.feed.getPosts(
       items.map((item) => item.post.uri),
       ctx.includeTakedowns,
+      undefined,
+      ctx.viewer,
+      { audience: ctx.audience },
     )
     const rootUris: AtUriString[] = []
     const parentUris: AtUriString[] = []
@@ -1002,6 +1014,9 @@ export class Hydrator {
     const replies = await this.feed.getPosts(
       [...rootUris, ...parentUris],
       ctx.includeTakedowns,
+      undefined,
+      ctx.viewer,
+      { audience: ctx.audience },
     )
     const replyParentAuthors: DidString[] = []
     parentUris.forEach((uri) => {
@@ -1028,7 +1043,7 @@ export class Hydrator {
         [...repostUris.map(didFromUri), ...replyParentAuthors],
         ctx,
       ),
-      this.feed.getReposts(repostUris, ctx.includeTakedowns),
+      this.feed.getReposts(repostUris, ctx.includeTakedowns, ctx.audience),
     ])
     return mergeManyStates(postState, repostProfileState, {
       reposts,
@@ -2500,8 +2515,10 @@ export class Hydrator {
   }
 
   async createContext<
-    V extends Omit<HydrateCtxVals, 'features'> & {
+    V extends Omit<HydrateCtxVals, 'features' | 'audience'> & {
       features?: ScopedFeatureGatesClient
+      /** Lets the viewer's own reads reach into audience spaces. */
+      audiences?: boolean
     },
   >(vals: V): Promise<HydrateCtx & { viewer: V['viewer'] }> {
     // ensures we're only apply labelers that exist and are not taken down
@@ -2531,10 +2548,27 @@ export class Hydrator {
       // create default anonymous scope
       features: vals.features || this.config.featureGatesClient.scope({}),
       xrpcEndpoint: vals.xrpcEndpoint,
+      audience:
+        vals.audiences && vals.viewer
+          ? new AudienceReads(this.dataplane, serviceRefToDid(vals.viewer))
+          : undefined,
+    })
+  }
+
+  /** The addresses of a thread around `postUri`, as far as `ctx` may see. */
+  async getThreadUris(
+    req: { postUri: string; above?: number; below?: number },
+    ctx: HydrateCtx,
+  ) {
+    if (!isSpaceUri(req.postUri)) return this.dataplane.getThread(req)
+    return this.dataplane.getAudienceThread({
+      ...req,
+      viewerDid: ctx.audience?.viewer,
     })
   }
 
   async resolveUri(uriStr: AtUriString): Promise<AtUriString> {
+    if (isSpaceUri(uriStr)) return uriStr
     const uri = new AtUri(uriStr)
     const [did] = await this.actor.getDids([uri.host])
     if (!did) return uriStr

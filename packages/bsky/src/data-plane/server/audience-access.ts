@@ -2,13 +2,15 @@ import { type RawBuilder, type SqlBool, sql } from 'kysely'
 
 /**
  * A DID as SQL: a column of the enclosing query or a bound value. The table
- * aliases used below (af, ab, alb, al, ali, aa) must not be used by a caller.
+ * aliases used below (af, ab, alb, al, ali, aa, atd) must not be used by a
+ * caller.
  */
 export type DidSql = RawBuilder<unknown>
+export type UriSql = RawBuilder<unknown>
 
 export const boundDid = (did: string): DidSql => sql`${did}::varchar`
 
-const follows = (from: DidSql, to: DidSql) => sql<SqlBool>`exists (
+export const follows = (from: DidSql, to: DidSql) => sql<SqlBool>`exists (
   select 1 from follow af
   where af.creator = ${from} and af."subjectDid" = ${to})`
 
@@ -36,3 +38,11 @@ export const isMutual = (a: DidSql, b: DidSql) => sql<SqlBool>`(
 export const mayAccess = (owner: DidSql, viewer: DidSql) => sql<SqlBool>`(
   ${isActive(owner)} and ${isActive(viewer)}
   and (${owner} = ${viewer} or ${isMutual(owner, viewer)}))`
+
+/** Whether `viewer` may see what `writer` wrote in the space of `owner`. */
+export const maySee = (owner: DidSql, writer: DidSql, viewer: DidSql) =>
+  sql<SqlBool>`(${writer} = ${viewer}
+    or (${mayAccess(owner, viewer)} and ${mayAccess(owner, writer)}))`
+
+export const takenDown = (...uris: UriSql[]) => sql<SqlBool>`exists (
+  select 1 from space_takedown atd where atd.uri in (${sql.join(uris)}))`

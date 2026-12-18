@@ -116,9 +116,9 @@ export async function up(db: Kysely<unknown>): Promise<void> {
       .columns(['creator', 'sortAt'])
       .execute()
     await db.schema
-      .createIndex(`${table}_space_idx`)
+      .createIndex(`${table}_space_sort_at_idx`)
       .on(table)
-      .column('spaceUri')
+      .columns(['spaceUri', 'sortAt', 'uri'])
       .execute()
   }
 

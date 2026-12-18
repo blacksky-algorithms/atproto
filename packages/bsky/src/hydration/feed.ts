@@ -15,6 +15,7 @@ import type {
   PostgateRecord,
   RepostRecord,
 } from '../views/types.js'
+import { type AudienceReads, isSpaceUri } from './audience.js'
 import {
   HydrationMap,
   type ItemRef,
@@ -109,6 +110,8 @@ export type FeedItem = {
 
 export type GetPostsHydrationOptions = {
   processDynamicTagsForView?: 'thread' | 'search'
+  /** Without it, a post in an audience space is never found. */
+  audience?: AudienceReads
 }
 
 export class FeedHydrator {
@@ -121,11 +124,35 @@ export class FeedHydrator {
     viewer?: string | null,
     options: GetPostsHydrationOptions = {},
   ): Promise<Posts> {
-    const [have, need] = split(uris, (uri) => given.has(uri))
+    // A post in a space is never taken from `given`: whoever loaded it there
+    // may not be who is reading now.
+    const [inSpaces, others] = split(uris, isSpaceUri)
+    const [have, need] = split(others, (uri) => given.has(uri))
     const base: Posts = new HydrationMap()
 
     for (const uri of have) {
       base.set(uri, given.get(uri) ?? null)
+    }
+
+    await options.audience?.load(inSpaces)
+    for (const uri of inSpaces) {
+      const found = options.audience?.get(uri)
+      const record =
+        found?.record &&
+        parseRecord(app.bsky.feed.post.main, found.record, includeTakedowns)
+      base.set(
+        uri,
+        record
+          ? {
+              ...record,
+              violatesThreadGate: !!found.meta?.violatesThreadGate,
+              violatesEmbeddingRules: !!found.meta?.violatesEmbeddingRules,
+              hasThreadGate: false,
+              hasPostGate: false,
+              tags: new Set(),
+            }
+          : null,
+      )
     }
 
     if (need.length) {
@@ -192,6 +219,7 @@ export class FeedHydrator {
   async getPostViewerStates(
     refs: ThreadRef[],
     viewer: string,
+    audience?: AudienceReads,
   ): Promise<PostViewerStates> {
     const map: PostViewerStates = new HydrationMap()
     if (!refs.length) return map
@@ -217,9 +245,10 @@ export class FeedHydrator {
 
     for (let i = 0; i < refs.length; i++) {
       const { uri, threadRoot } = refs[i]
+      const inSpace = audience?.get(uri)
       map.set(uri, {
-        like: parseString(likes.uris[i]),
-        repost: parseString(reposts.uris[i]),
+        like: parseString(inSpace?.viewerLike ?? likes.uris[i]),
+        repost: parseString(inSpace?.viewerRepost ?? reposts.uris[i]),
         // @NOTE: The dataplane contract is that the array position will be present,
         // but the optional chaining is to ensure it works regardless of the dataplane being update to provide the data.
         bookmarked: !!bookmarks.bookmarks.at(i)?.ref?.key,
@@ -294,6 +323,7 @@ export class FeedHydrator {
   async getPostAggregates(
     refs: ItemRef[],
     viewer: DidString | null,
+    audience?: AudienceReads,
   ): Promise<PostAggs> {
     const map: PostAggs = new HydrationMap()
     if (!refs.length) return map
@@ -304,10 +334,11 @@ export class FeedHydrator {
     })
 
     for (let i = 0; i < refs.length; i++) {
+      const inSpace = audience?.get(refs[i].uri)
       map.set(refs[i].uri, {
-        likes: counts.likes[i] ?? 0,
-        replies: counts.replies[i] ?? 0,
-        reposts: counts.reposts[i] ?? 0,
+        likes: inSpace?.likes ?? counts.likes[i] ?? 0,
+        replies: inSpace?.replies ?? counts.replies[i] ?? 0,
+        reposts: inSpace?.reposts ?? counts.reposts[i] ?? 0,
         quotes: counts.quotes[i] ?? 0,
         bookmarks: counts.bookmarks[i] ?? 0,
       })
@@ -453,15 +484,19 @@ export class FeedHydrator {
   async getReposts(
     uris: AtUriString[],
     includeTakedowns = false,
+    audience?: AudienceReads,
   ): Promise<Reposts> {
     const map: Reposts = new HydrationMap()
     if (!uris.length) return map
 
-    const res = await this.dataplane.getRepostRecords({ uris })
+    const [res] = await Promise.all([
+      this.dataplane.getRepostRecords({ uris }),
+      audience?.load(uris),
+    ])
     for (let i = 0; i < uris.length; i++) {
       const record = parseRecord(
         app.bsky.feed.repost.main,
-        res.records[i],
+        audience?.get(uris[i])?.record ?? res.records[i],
         includeTakedowns,
       )
       map.set(uris[i], record ?? null)

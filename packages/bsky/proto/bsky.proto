@@ -1155,6 +1155,8 @@ message GetAuthorFeedRequest {
   string cursor = 3;
   FeedType feed_type = 4;
   bool include_community_posts = 5;
+  // Whoever is reading; posts in audience spaces are left out when empty.
+  string audience_viewer_did = 6;
 }
 
 message AuthorFeedItem {
@@ -1190,6 +1192,7 @@ message GetTimelineRequest {
   bool exclude_quotes = 6;
   string since = 7;
   bool include_community_posts = 8;
+  bool include_audience_posts = 9;
 }
 
 message GetTimelineResponse {
@@ -2132,6 +2135,8 @@ service Service {
   rpc RecordAudienceAccess(RecordAudienceAccessRequest) returns (RecordAudienceAccessResponse);
   rpc GetAudienceMutuals(GetAudienceMutualsRequest) returns (GetAudienceMutualsResponse);
   rpc SetAudienceQuoteDetached(SetAudienceQuoteDetachedRequest) returns (SetAudienceQuoteDetachedResponse);
+  rpc GetAudienceRecords(GetAudienceRecordsRequest) returns (GetAudienceRecordsResponse);
+  rpc GetAudienceThread(GetAudienceThreadRequest) returns (GetThreadResponse);
 }
 
 
@@ -2393,6 +2398,34 @@ message SetAudienceQuoteDetachedRequest {
 
 message SetAudienceQuoteDetachedResponse {
   bool found = 1;
+}
+
+message GetAudienceRecordsRequest {
+  repeated string uris = 1;
+  string viewer_did = 2;
+}
+
+// A record `viewer_did` may see. One that is missing, or that they may not
+// see, has an empty `record`.
+message AudienceRecord {
+  Record record = 1;
+  PostRecordMeta meta = 2;
+  int32 likes = 3;
+  int32 reposts = 4;
+  int32 replies = 5;
+  string viewer_like = 6;
+  string viewer_repost = 7;
+}
+
+message GetAudienceRecordsResponse {
+  repeated AudienceRecord records = 1;
+}
+
+message GetAudienceThreadRequest {
+  string post_uri = 1;
+  string viewer_did = 2;
+  int32 above = 3;
+  int32 below = 4;
 }
 
 message CheckCommunityMembershipRequest {

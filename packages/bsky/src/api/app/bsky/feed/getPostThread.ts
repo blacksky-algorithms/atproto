@@ -18,6 +18,7 @@ import {
 } from '../../../../pipeline.js'
 import { postUriToThreadgateUri } from '../../../../util/uris.js'
 import type { Views } from '../../../../views/index.js'
+import { wantsAudiences } from '../../../community/blacksky/audience/util.js'
 import { ATPROTO_REPO_REV, resHeaders } from '../../../util.js'
 
 export default function (server: Server, ctx: AppContext) {
@@ -42,6 +43,7 @@ export default function (server: Server, ctx: AppContext) {
         xrpcEndpoint: app.bsky.feed.getPostThread.$lxm,
         labelers,
         viewer,
+        audiences: wantsAudiences(req, viewer),
         includeTakedowns,
         include3pBlocks,
         skipViewerBlocks,
@@ -78,11 +80,14 @@ const skeleton = async (
   const { ctx, params } = inputs
   const anchor = await ctx.hydrator.resolveUri(params.uri)
   try {
-    const res = await ctx.dataplane.getThread({
-      postUri: anchor,
-      above: params.parentHeight,
-      below: getDepth(ctx, anchor, params),
-    })
+    const res = await ctx.hydrator.getThreadUris(
+      {
+        postUri: anchor,
+        above: params.parentHeight,
+        below: getDepth(ctx, anchor, params),
+      },
+      params.hydrateCtx,
+    )
     return {
       anchor,
       uris: res.uris as AtUriString[],

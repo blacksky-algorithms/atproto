@@ -4,6 +4,11 @@ import { type SqlBool, sql } from 'kysely'
 import { app } from '../../../lexicons/index.js'
 import type { Service } from '../../../proto/bsky_connect.js'
 import { FeedType } from '../../../proto/bsky_pb.js'
+import {
+  type AudienceFeedRow,
+  getAudienceAuthorRows,
+  getAudienceTimelineRows,
+} from '../audience-feed.js'
 import type { Database } from '../db/index.js'
 import { TimeCidKeyset, paginate } from '../db/pagination.js'
 import {
@@ -107,7 +112,22 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
       keyset,
     })
 
-    const feedItems = await builder.execute()
+    const before = keyset.unpack(cursor)
+    const feedItems = await withAudienceRows(
+      await builder.execute(),
+      limit + 1,
+      req.audienceViewerDid
+        ? getAudienceAuthorRows(db, {
+            actorDid,
+            viewerDid: req.audienceViewerDid,
+            limit: limit + 1,
+            feedType,
+            bounds: before
+              ? sql`AND ("sortAt", "cid") < (${before.primary}, ${before.secondary})`
+              : sql``,
+          })
+        : undefined,
+    )
 
     if (!req.includeCommunityPosts) {
       const page = keyset.page(feedItems, limit)
@@ -243,7 +263,17 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
     const selfHasMore = selfRes.length > selfLimit
 
     const selfItems = selfRes.slice(0, selfLimit)
-    const feedItems = [...followRows, ...selfItems].sort(bySortAtCidDesc)
+    const feedItems = await withAudienceRows(
+      [...followRows, ...selfItems].sort(bySortAtCidDesc),
+      Infinity,
+      req.includeAudiencePosts
+        ? getAudienceTimelineRows(db, {
+            viewerDid: actorDid,
+            limit: fetchLimit,
+            bounds: cursorClause,
+          })
+        : undefined,
+    )
 
     if (!req.includeCommunityPosts) {
       return finishTimelinePage(
@@ -409,6 +439,17 @@ const finishTimelinePage = <R extends SortableRow, I>(
   }
 
   return { items, cursor: exhaustedCursor(since), startCursor }
+}
+
+// Sorts posts in audience spaces in among a page of public ones.
+const withAudienceRows = async <R extends SortableRow>(
+  rows: R[],
+  limit: number,
+  audienceRows?: Promise<(SortableRow & R)[] | AudienceFeedRow[]>,
+): Promise<(R | AudienceFeedRow)[]> => {
+  const added = await audienceRows
+  if (!added?.length) return rows
+  return [...rows, ...added].sort(bySortAtCidDesc).slice(0, limit)
 }
 
 // @NOTE does not support additional fields in the protos specific to author feeds

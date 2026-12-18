@@ -13,6 +13,7 @@ import { app } from '../../../../lexicons/index.js'
 import { createPipeline } from '../../../../pipeline.js'
 import type { CommunityPostView } from '../../../../proto/bsky_pb.js'
 import type { Views } from '../../../../views/index.js'
+import { wantsAudiences } from '../../../community/blacksky/audience/util.js'
 import {
   communityRepostReason,
   feedItemKey,
@@ -46,6 +47,7 @@ export default function (server: Server, ctx: AppContext) {
         xrpcEndpoint: app.bsky.feed.getTimeline.$lxm,
         labelers,
         viewer,
+        audiences: wantsAudiences(req, viewer),
         features: ctx.featureGatesClient.scope(
           ctx.featureGatesClient.parseUserContextFromHandler({ viewer, req }),
         ),
@@ -93,6 +95,7 @@ export const skeleton = async (inputs: {
       cursor: params.cursor,
       since: params.since,
       includeCommunityPosts: params.isCommunityMember,
+      includeAudiencePosts: !!params.hydrateCtx.audience,
     })
     .catch(asInvalidRequest())
   const items: FeedItem[] = res.items.map((item) => ({

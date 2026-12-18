@@ -25,6 +25,7 @@ import type {
 } from '../api/app/bsky/notification/grouping/grouping.js'
 import { parseSpaceRecordUri } from '../api/community/blacksky/space-uri.js'
 import type { Actor, ProfileViewerState } from '../hydration/actor.js'
+import { isSpaceUri } from '../hydration/audience.js'
 import {
   type AssociatedSiteStandardRecord,
   type SiteStandardDocument,
@@ -1122,9 +1123,8 @@ export class Views {
     options: { includeKnownLikers?: boolean } = {},
   ): Un$Typed<PostView> | undefined {
     const post = state.posts?.get(uri)
-    if (!post) return
-    const parsedUri = new AtUri(uri)
-    const authorDid = parsedUri.did
+    if (!post || this.hiddenInSpace(uri, state)) return
+    const authorDid = creatorFromUri(uri)
     const author = this.profileBasic(authorDid, state)
     if (!author) return
     const aggs = state.postAggs?.get(uri)
@@ -1295,6 +1295,12 @@ export class Views {
     })
   }
 
+  // Whatever the state holds, a record in a space is shown only to the
+  // reader it was loaded for.
+  private hiddenInSpace(uri: string, state: HydrationState): boolean {
+    return isSpaceUri(uri) && !state.ctx?.audience?.get(uri)
+  }
+
   notFoundPost(uri: AtUriString): $Typed<NotFoundPost> {
     return app.bsky.feed.defs.notFoundPost.$build({
       uri,
@@ -1307,6 +1313,7 @@ export class Views {
     repost: Repost,
     state: HydrationState,
   ): $Typed<ReasonRepost> | undefined {
+    if (this.hiddenInSpace(uri, state)) return
     const creatorDid = creatorFromUri(uri)
     const creator = this.profileBasic(creatorDid, state)
     if (!creator) return
@@ -2276,7 +2283,9 @@ export class Views {
     state: HydrationState,
     depth: number,
   ): $Typed<EmbedView> | undefined {
-    if (isImagesEmbedType(embed)) {
+    if (isSpaceUri(postUri)) {
+      return this.spaceEmbed(postUri, embed, state, depth)
+    } else if (isImagesEmbedType(embed)) {
       return this.imagesEmbed(creatorFromUri(postUri), embed)
     } else if (isVideoEmbedType(embed) || isCommunityVideoEmbedType(embed)) {
       return this.videoEmbed(creatorFromUri(postUri), embed)
@@ -2291,6 +2300,29 @@ export class Views {
     } else {
       return undefined
     }
+  }
+
+  // What a post in a space attaches is not public, so no public link to it
+  // is ever built here.
+  private spaceEmbed(
+    postUri: AtUriString,
+    embed: $Typed<Embed> | Unknown$TypedObject,
+    state: HydrationState,
+    depth: number,
+  ): $Typed<EmbedView> | undefined {
+    if (isExternalEmbedType(embed)) {
+      const external = { ...embed.external, thumb: undefined }
+      return this.externalEmbed(
+        creatorFromUri(postUri),
+        { ...embed, external },
+        state,
+      )
+    } else if (isRecordEmbedType(embed)) {
+      return this.recordEmbed(postUri, embed, state, depth)
+    } else if (isRecordWithMediaType(embed)) {
+      return this.recordEmbed(postUri, embed.record, state, depth)
+    }
+    return undefined
   }
 
   imagesEmbed(did: DidString, embed: ImagesEmbed): $Typed<ImagesEmbedView> {
@@ -2712,6 +2744,10 @@ export class Views {
   ): RecordEmbedView {
     const uri = embed.record.uri
     const parsedUri = new AtUri(uri)
+    // Nothing in a space is shown inside another post.
+    if (parsedUri.isSpace) {
+      return this.embedNotFound(uri)
+    }
     if (
       this.viewerBlockExists(parsedUri.did, state) ||
       (!state.ctx?.include3pBlocks && state.postBlocks?.get(postUri)?.embed)
