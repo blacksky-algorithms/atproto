@@ -2326,6 +2326,8 @@ message EnsureAudienceSpaceResponse {
   bool retired = 2;
   // The account's current space is taken down, so it is not replaced.
   bool taken_down = 3;
+  // The space was not registered before.
+  bool created = 4;
 }
 
 message GetAudienceSpaceRequest {
