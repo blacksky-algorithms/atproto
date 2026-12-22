@@ -94,7 +94,10 @@ export const assertModerationNamed = () => {
   }
 }
 
-/** Whether `time` is written the one way two times can be told apart in. */
+/**
+ * Whether `time` is in the one form the indexer stores a label's times in,
+ * which sorts as text. A time in another form is not one it stored.
+ */
 export const wholeTime = (time: UriSql) => sql<SqlBool>`${time} ~ ${WHOLE_TIME}`
 
 /**

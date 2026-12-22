@@ -2746,7 +2746,7 @@ describe('reading audience spaces', () => {
       )
     })
 
-    it('is one of no more than twenty shown.', async () => {
+    it('is one of no more than twenty shown from one source.', async () => {
       const db = network.bsky.db.db
       const vals = Array.from({ length: 21 }, (_, i) => `l${i + 10}`)
       const made = vals.map((val) => ({
@@ -2762,9 +2762,18 @@ describe('reading audience spaces', () => {
       }))
       await db.insertInto('space_label').values(made).execute()
       try {
-        expect(await labelsOn('bob', p.a5)).toEqual(
-          vals.slice(0, 20).map((val) => `${did.alice} ${val}`),
-        )
+        const ofAlice = vals.slice(0, 20).map((val) => `${did.alice} ${val}`)
+        expect(await labelsOn('bob', p.a5)).toEqual(ofAlice)
+        // Whichever of the two sorts first, neither writes the other out.
+        for (const chosen of ['eve', 'hal'] as const) {
+          await labelled(chosen, p.a5, 'porn', async () => {
+            const shown = await labelsOn('bob', p.a5, chosen)
+            expect(shown).toHaveLength(21)
+            expect(shown).toEqual(
+              expect.arrayContaining([...ofAlice, `${did[chosen]} porn`]),
+            )
+          })
+        }
       } finally {
         await db
           .deleteFrom('space_label')

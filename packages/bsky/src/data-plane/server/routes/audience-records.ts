@@ -27,6 +27,7 @@ import { TimeCidKeyset } from '../db/pagination.js'
 
 const POST = app.bsky.feed.post.$type
 const MAX_THREAD_DESCENDANTS = 200
+// For each source, so that one cannot write another's labels out of the list.
 const LABELS_SHOWN = 20
 const MAX_LABEL_VALUE = 128
 
@@ -186,17 +187,22 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
           where vr.subject = r.uri and vr.creator = ${viewer}
             and ${mine('vr')}) as "viewerRepost",
         (select coalesce(json_agg(l), '[]'::json) from (
-          select distinct on (sl.src, sl.val)
-            sl.src, sl.val, sl.cts, sl.exp, sl."subjectCid" as cid
-          from space_label sl
-          where sl.subject = r.uri and sl."spaceUri" = r."spaceUri"
-            and ${stands('sl', sql`r.cid`)}
-            and ${wholeTime(sql`sl.cts`)}
-            and (sl.exp is null or ${wholeTime(sql`sl.exp`)})
-            and length(sl.val) <= ${MAX_LABEL_VALUE}
-            and (sl.src = s.did ${chosen})
-          order by sl.src, sl.val, sl.cts desc, sl.uri desc
-          limit ${LABELS_SHOWN}) l) as labels
+          select ln.src, ln.val, ln.cts, ln.exp, ln.cid from (
+            select ld.*,
+              row_number() over (partition by ld.src order by ld.val) as nth
+            from (
+              select distinct on (sl.src, sl.val)
+                sl.src, sl.val, sl.cts, sl.exp, sl."subjectCid" as cid
+              from space_label sl
+              where sl.subject = r.uri and sl."spaceUri" = r."spaceUri"
+                and ${stands('sl', sql`r.cid`)}
+                and ${wholeTime(sql`sl.cts`)}
+                and (sl.exp is null or ${wholeTime(sql`sl.exp`)})
+                and length(sl.val) <= ${MAX_LABEL_VALUE}
+                and (sl.src = s.did ${chosen})
+              order by sl.src, sl.val, sl.cts desc, sl.uri desc) ld) ln
+          where ln.nth <= ${LABELS_SHOWN}
+          order by ln.src, ln.val) l) as labels
       from space_record r
       join audience_space s on s.uri = r."spaceUri" and ${currentSpace(moderator)}
       left join space_post p on p.uri = r.uri
