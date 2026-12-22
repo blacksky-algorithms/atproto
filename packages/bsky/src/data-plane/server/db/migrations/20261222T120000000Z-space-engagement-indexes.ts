@@ -1,10 +1,18 @@
-import type { Kysely } from 'kysely'
+import { type Kysely, sql } from 'kysely'
 
 const TABLES = ['space_like', 'space_repost'] as const
 
 export async function up(db: Kysely<unknown>): Promise<void> {
   for (const table of TABLES) {
     // One person's like or repost of one subject counts once, as in the public tables.
+    // Of duplicates, the record with the smallest URI stays, the one the indexer stores.
+    await sql`
+      delete from ${sql.table(table)} as extra
+      using ${sql.table(table)} as kept
+      where extra.subject = kept.subject
+        and extra.creator = kept.creator
+        and extra.uri collate "C" > kept.uri collate "C"
+    `.execute(db)
     await db.schema.dropIndex(`${table}_subject_creator_idx`).execute()
     await db.schema
       .createIndex(`${table}_unique_subject`)

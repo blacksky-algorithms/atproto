@@ -102,29 +102,72 @@ describe('space tables migration', () => {
     )
   })
 
-  it('allows one like and one repost per person and subject.', async () => {
-    const space =
-      'at:space/did:example:alice/community.blacksky.audience/mutuals'
-    for (const table of ['space_like', 'space_repost'] as const) {
-      const by = (rkey: string, creator: string) => ({
-        uri: `${space}/${creator}/${table}/${rkey}`,
-        cid: 'cid',
-        spaceUri: space,
-        creator,
-        subject: `${space}/did:example:alice/app.bsky.feed.post/p1`,
-        subjectCid: 'cid',
-        createdAt: '2026-12-17T00:00:00.000Z',
-        indexedAt: '2026-12-17T00:00:00.000Z',
-      })
-      const insert = (row: ReturnType<typeof by>) =>
-        db.db.insertInto(table).values(row).execute()
+  const ENGAGEMENT = ['space_like', 'space_repost'] as const
+  const SPACE = 'at:space/did:example:alice/community.blacksky.audience/mutuals'
 
-      await insert(by('one', 'did:example:bob'))
-      await insert(by('one', 'did:example:carol'))
-      await expect(insert(by('two', 'did:example:bob'))).rejects.toThrow(
+  const engagement = (
+    table: (typeof ENGAGEMENT)[number],
+    rkey: string,
+    creator: string,
+  ) => ({
+    uri: `${SPACE}/${creator}/${table}/${rkey}`,
+    cid: 'cid',
+    spaceUri: SPACE,
+    creator,
+    subject: `${SPACE}/did:example:alice/app.bsky.feed.post/p1`,
+    subjectCid: 'cid',
+    createdAt: '2026-12-17T00:00:00.000Z',
+    indexedAt: '2026-12-17T00:00:00.000Z',
+  })
+
+  it('allows one like and one repost per person and subject.', async () => {
+    for (const table of ENGAGEMENT) {
+      const insert = (rkey: string, creator: string) =>
+        db.db
+          .insertInto(table)
+          .values(engagement(table, rkey, creator))
+          .execute()
+
+      await insert('one', 'did:example:bob')
+      await insert('one', 'did:example:carol')
+      await expect(insert('two', 'did:example:bob')).rejects.toThrow(
         `${table}_unique_subject`,
       )
     }
+  })
+
+  it('keeps the smallest of duplicates that were stored before.', async () => {
+    const undo = new Error('undo')
+    const run = db.db.transaction().execute(async (trx) => {
+      const tx = trx as unknown as Kysely<unknown>
+      await engagementIndexes.down(tx)
+      for (const table of ENGAGEMENT) {
+        await trx
+          .insertInto(table)
+          .values([
+            engagement(table, 'a', 'did:example:dan'),
+            engagement(table, 'B', 'did:example:dan'),
+            engagement(table, 'c', 'did:example:dan'),
+            engagement(table, 'a', 'did:example:erin'),
+          ])
+          .execute()
+      }
+      await engagementIndexes.up(tx)
+      for (const table of ENGAGEMENT) {
+        const rows = await trx
+          .selectFrom(table)
+          .select('uri')
+          .where('creator', 'in', ['did:example:dan', 'did:example:erin'])
+          .orderBy('creator')
+          .execute()
+        expect(rows).toEqual([
+          { uri: engagement(table, 'B', 'did:example:dan').uri },
+          { uri: engagement(table, 'a', 'did:example:erin').uri },
+        ])
+      }
+      throw undo
+    })
+    await expect(run).rejects.toBe(undo)
   })
 
   it('sorts a post by the earlier of its created and indexed times.', async () => {
