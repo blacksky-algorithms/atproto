@@ -29,10 +29,6 @@
           "required": ["mutuals"],
           "properties": {
             "cursor": { "type": "string" },
-            "count": {
-              "type": "integer",
-              "description": "How many mutuals the caller has. Given with the first page only, and left out when the caller follows more accounts than the service counts through."
-            },
             "mutuals": {
               "type": "array",
               "items": {

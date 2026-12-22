@@ -2389,7 +2389,6 @@ message GetAudienceMutualsRequest {
 message GetAudienceMutualsResponse {
   repeated string dids = 1;
   string cursor = 2;
-  optional int32 count = 3;
 }
 
 message SetAudienceQuoteDetachedRequest {

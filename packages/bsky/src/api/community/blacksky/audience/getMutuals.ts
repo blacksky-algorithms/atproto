@@ -27,7 +27,6 @@ export default function (server: Server, ctx: AppContext) {
         body: {
           mutuals: mapDefined(dids, (did) => ctx.views.profile(did, profiles)),
           cursor: page.cursor || undefined,
-          count: page.count,
         },
         headers: resHeaders({ labelers: hydrateCtx.labelers }),
       }
