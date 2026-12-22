@@ -57,6 +57,7 @@ describe(runNotificationCount, () => {
     expect(getUnreadNotificationCount).toHaveBeenCalledWith({
       actorDid: viewer,
       allowedSpaceUris: [firstSpace],
+      includeAudienceNotifications: false,
     })
   })
 
@@ -73,6 +74,7 @@ describe(runNotificationCount, () => {
     expect(getUnreadNotificationCount).toHaveBeenCalledWith({
       actorDid: viewer,
       allowedSpaceUris: [secondSpace],
+      includeAudienceNotifications: false,
     })
   })
 
@@ -88,6 +90,17 @@ describe(runNotificationCount, () => {
     expect(getUnreadNotificationCount).toHaveBeenCalledWith({
       actorDid: viewer,
       allowedSpaceUris: [],
+      includeAudienceNotifications: false,
+    })
+  })
+
+  it('asks for what is in audience spaces only for a caller who opted in', async () => {
+    const { ctx, getUnreadNotificationCount } = context()
+    await runNotificationCount({ viewer, audiences: true }, ctx, 'public-only')
+    expect(getUnreadNotificationCount).toHaveBeenCalledWith({
+      actorDid: viewer,
+      allowedSpaceUris: [],
+      includeAudienceNotifications: true,
     })
   })
 })
