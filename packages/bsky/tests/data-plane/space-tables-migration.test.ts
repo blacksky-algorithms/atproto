@@ -6,6 +6,7 @@ import {
   down,
   up,
 } from '../../src/data-plane/server/db/migrations/20261217T120000000Z-add-space-records.js'
+import * as sortIndex from '../../src/data-plane/server/db/migrations/20261222T120000000Z-space-engagement-sort-index.js'
 
 const NEW_TABLES = [
   'audience_app_request',
@@ -61,6 +62,9 @@ describe('space tables migration', () => {
     const run = db.db.transaction().execute(async (trx) => {
       const tx = trx as unknown as Kysely<unknown>
       const after = await describeSchema(tx)
+      await sortIndex.down(tx)
+      const between = await describeSchema(tx)
+      expect(between).not.toEqual(after)
       await down(tx)
       const before = await describeSchema(tx)
       expect(before.filter(isNew)).toEqual([])
@@ -69,6 +73,8 @@ describe('space tables migration', () => {
         NEW_TABLES,
       )
       await up(tx)
+      expect(await describeSchema(tx)).toEqual(between)
+      await sortIndex.up(tx)
       expect(await describeSchema(tx)).toEqual(after)
       throw undo
     })

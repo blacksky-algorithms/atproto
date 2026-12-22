@@ -572,6 +572,35 @@ describe('reading audience spaces', () => {
       expect(await inRows('alice', p.a1, 'bob')).toEqual(listed)
     })
 
+    it('still sees a post held here after its author leaves this app out.', async () => {
+      // The rule stops new posts from being synced. Only a delete removes what is held.
+      const rule = `${aliceSpace}/${did.alice}/${TYPE}.apps/self`
+      const record = { $type: `${TYPE}.apps`, onlyAllowed: true }
+      await network.bsky.db.db
+        .insertInto('space_record')
+        .values({
+          uri: rule,
+          cid: (await cidForCbor(record)).toString(),
+          spaceUri: aliceSpace,
+          did: did.alice,
+          collection: `${TYPE}.apps`,
+          rkey: 'self',
+          rev: TID.nextStr(),
+          json: JSON.stringify(record),
+          source: 'did:web:syncer.test',
+          indexedAt: new Date().toISOString(),
+        })
+        .execute()
+      try {
+        expect(await seenOn('bob', p.a1, 'alice')).toEqual(everywhere())
+      } finally {
+        await network.bsky.db.db
+          .deleteFrom('space_record')
+          .where('uri', '=', rule)
+          .execute()
+      }
+    })
+
     it('gets it as an ordinary post by its writer.', async () => {
       const view = await getPost('bob', p.b1.uri)
       expect(view).toMatchObject({

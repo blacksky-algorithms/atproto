@@ -104,7 +104,6 @@ import resolveHandle from './com/atproto/identity/resolveHandle.js'
 import queryLabels from './com/atproto/label/queryLabels.js'
 import checkManagedSpaceAccess from './com/atproto/managedspace/checkAccess.js'
 import getRecord from './com/atproto/repo/getRecord.js'
-import getRepoStatus from './com/atproto/sync/getRepoStatus.js'
 import fetchLabels from './com/atproto/temp/fetchLabels.js'
 import checkCommunityMembership from './community/blacksky/actor/checkMembership.js'
 import detachAudienceQuote from './community/blacksky/audience/detachQuote.js'
@@ -256,7 +255,6 @@ export default function (server: Server, ctx: AppContext) {
   fetchLabels(server, ctx)
   queryLabels(server, ctx)
   checkManagedSpaceAccess(server, ctx)
-  getRepoStatus(server, ctx)
   // internal.bsky
   internalGetProfiles(server, ctx)
   // community.blacksky

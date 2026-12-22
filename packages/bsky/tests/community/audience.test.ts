@@ -10,7 +10,6 @@ const ENSURE = 'community.blacksky.audience.ensure'
 const GET_SPACE = 'community.blacksky.audience.getSpace'
 const GET_MUTUALS = 'community.blacksky.audience.getMutuals'
 const DETACH_QUOTE = 'community.blacksky.audience.detachQuote'
-const GET_REPO_STATUS = 'com.atproto.sync.getRepoStatus'
 const CID = 'bafyreiacsg6vsw7ppwbnowzsdgstulhrwftirtcnvkcbnfgvhwjrnzfmsu'
 
 const OUR_APP = 'https://ours.example/client-metadata.json'
@@ -974,53 +973,6 @@ describe('audience spaces', () => {
         })
       }
       expect(await detached()).toEqual([])
-    })
-  })
-
-  describe('saying whether an account is hosted', () => {
-    const status = (who: string) =>
-      xrpc(GET_REPO_STATUS, {}, { params: { did: who } })
-
-    it('says an account is active.', async () => {
-      const active = { status: 200, body: { did: did.alice, active: true } }
-      expect(await status(did.alice)).toEqual(active)
-      await network.bsky.db.db
-        .updateTable('actor')
-        .set({ upstreamStatus: 'active' })
-        .where('did', '=', did.alice)
-        .execute()
-      expect(await status(did.alice)).toEqual(active)
-    })
-
-    it('says why one is not, as its own server said.', async () => {
-      await sc.agent.com.atproto.server.deactivateAccount(
-        {},
-        { encoding: 'application/json', headers: sc.getHeaders(did.hal) },
-      )
-      await network.processAll()
-      expect(await status(did.hal)).toEqual({
-        status: 200,
-        body: { did: did.hal, active: false, status: 'deactivated' },
-      })
-    })
-
-    it('says one the indexer recorded as deleted is deleted.', async () => {
-      await network.bsky.db.db
-        .updateTable('actor')
-        .set({ upstreamStatus: 'deleted' })
-        .where('did', '=', did.hal)
-        .execute()
-      expect(await status(did.hal)).toEqual({
-        status: 200,
-        body: { did: did.hal, active: false, status: 'deleted' },
-      })
-    })
-
-    it('knows nothing of an account it never saw.', async () => {
-      expect(await status('did:plc:nobody')).toMatchObject({
-        status: 400,
-        body: { error: 'RepoNotFound' },
-      })
     })
   })
 })
