@@ -2,6 +2,17 @@
   "lexicon": 1,
   "id": "community.blacksky.audience.defs",
   "defs": {
+    "spaceRef": {
+      "type": "object",
+      "description": "A whole audience space, as the subject of a moderation action.",
+      "required": ["space"],
+      "properties": {
+        "space": {
+          "type": "string",
+          "description": "The space, as a space-ref."
+        }
+      }
+    },
     "spaceView": {
       "type": "object",
       "required": ["space", "did", "audience", "managingApp", "createdAt"],

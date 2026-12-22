@@ -1,4 +1,4 @@
-import { AtUri } from '@atproto/syntax'
+import { AtUri, SPACE_URI_PREFIX } from '@atproto/syntax'
 import { isSpaceRecordUri } from '../../api/community/blacksky/space-uri.js'
 import type { NotificationRow } from './notification-push-bridge.js'
 
@@ -174,7 +174,7 @@ function subjectCollection(row: NotificationRow): string | undefined {
 
 // A push is read outside the space, so it never carries words written in one.
 function isTextPostUri(uri: string): boolean {
-  if (uri.startsWith('at:space/')) return false
+  if (uri.startsWith(SPACE_URI_PREFIX)) return false
   const collection = uriCollection(uri)
   return collection !== undefined && POST_TEXT_COLLECTIONS.has(collection)
 }

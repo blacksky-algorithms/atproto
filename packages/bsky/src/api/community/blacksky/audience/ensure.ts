@@ -29,6 +29,11 @@ export default function (server: Server, ctx: AppContext) {
         audience: space.audience,
         managingApp,
       })
+      if (res.takenDown) {
+        throw new InvalidRequestError(
+          'The current audience space of this account is taken down',
+        )
+      }
       if (!res.space) {
         throw new InvalidRequestError(
           'This space was replaced and cannot be used again',

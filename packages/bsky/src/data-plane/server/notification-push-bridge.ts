@@ -3,7 +3,9 @@ import { Struct, Timestamp } from '@bufbuild/protobuf'
 import { sql } from 'kysely'
 import pg from 'pg'
 import { lexParse } from '@atproto/lex-json'
+import { SPACE_URI_PREFIX } from '@atproto/syntax'
 import { NOTIFICATION_REASON } from '../../api/app/bsky/notification/constants.js'
+import { audienceEnabled } from '../../api/community/blacksky/audience/config.js'
 import {
   Code,
   type CourierClient,
@@ -52,10 +54,6 @@ const DEFAULT_ENABLED_REASONS = new Set([
 // Keep the two definitions in sync.
 const communityPostsEnabled = (): boolean =>
   process.env.COMMUNITY_POSTS_ENABLED !== 'false'
-
-// Kept here for the same reason, in step with audienceEnabled in the api layer.
-const audienceEnabled = (): boolean =>
-  process.env.BSKY_AUDIENCE_ENABLED === 'true'
 
 export type NotificationPushBridgeConfig = {
   enabled: boolean
@@ -503,7 +501,7 @@ export class NotificationPushBridge {
         .where('uri', 'in', subjectPostUris)
         .execute()
       const inSpaces = subjectPostUris.filter((uri) =>
-        uri.startsWith('at:space/'),
+        uri.startsWith(SPACE_URI_PREFIX),
       )
       const spacePosts =
         inSpaces.length > 0
@@ -604,7 +602,7 @@ export class NotificationPushBridge {
   ): Promise<Set<NotificationRow>> {
     const inSpaces = rows.filter((row) =>
       [row.recordUri, row.reasonSubject].some((uri) =>
-        uri?.startsWith('at:space/'),
+        uri?.startsWith(SPACE_URI_PREFIX),
       ),
     )
     const untold = new Set(inSpaces)

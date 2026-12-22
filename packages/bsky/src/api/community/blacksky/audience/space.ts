@@ -1,4 +1,4 @@
-import { SpaceRef, isValidTid } from '@atproto/syntax'
+import { AtUri, SpaceRef, isValidTid } from '@atproto/syntax'
 
 export const AUDIENCE_SPACE_TYPE = 'community.blacksky.audience'
 
@@ -29,6 +29,21 @@ export const parseAudienceSpace = (uri: string): AudienceSpaceRef | null => {
   if (ref.spaceType !== AUDIENCE_SPACE_TYPE) return null
   const audience = audienceOfKey(ref.skey)
   return audience && { uri, did: ref.spaceDid, audience }
+}
+
+/** Whether `uri` names one record in an audience space, and nothing besides. */
+export const namesAudienceRecord = (uri: string): boolean => {
+  try {
+    const at = new AtUri(uri)
+    return (
+      !!at.authorDid &&
+      !at.hash &&
+      at.toString() === uri &&
+      !!parseAudienceSpace(`at:space/${at.spaceDid}/${at.spaceType}/${at.skey}`)
+    )
+  } catch {
+    return false
+  }
 }
 
 /** A service reference: a DID and the id of a service in its document. */
