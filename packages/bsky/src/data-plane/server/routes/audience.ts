@@ -11,6 +11,8 @@ const APPS_COLLECTION = 'community.blacksky.audience.apps'
 const MAX_SPACES_PAGE = 1000
 const DEFAULT_SPACES_PAGE = 500
 const APP_REQUEST_REFRESH_MS = 60 * 60 * 1000
+const MAX_APPS_PAGE = 100
+const DEFAULT_APPS_PAGE = 50
 const MUTUALS_COUNT_TIMEOUT_MS = 1000
 const STATEMENT_TIMED_OUT = '57014'
 
@@ -208,6 +210,7 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
           spaceUri,
           clientId,
           allowed: clientAllowed,
+          allowedAt: clientAllowed ? now.toISOString() : null,
           firstAskedAt: now.toISOString(),
           lastAskedAt: now.toISOString(),
         })
@@ -216,6 +219,9 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
             .columns(['spaceUri', 'clientId'])
             .doUpdateSet({
               allowed: clientAllowed,
+              allowedAt: clientAllowed
+                ? sql<string>`coalesce(audience_app_request."allowedAt", ${now.toISOString()})`
+                : null,
               lastAskedAt: now.toISOString(),
             })
             .where((eb) =>
@@ -232,6 +238,50 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
         .execute()
     }
     return {}
+  },
+
+  async listAudienceApps(req) {
+    const limit = Math.min(req.limit || DEFAULT_APPS_PAGE, MAX_APPS_PAGE)
+    const allowed = () =>
+      db.db
+        .selectFrom('audience_app_request as r')
+        .innerJoin('audience_space as s', 's.uri', 'r.spaceUri')
+        .where('s.did', '=', req.did)
+        .where('s.active', 'is', true)
+        .where('r.allowedAt', 'is not', null)
+    let page = allowed()
+      .select('r.clientId')
+      .distinct()
+      .orderBy('r.clientId')
+      .limit(limit + 1)
+    if (req.cursor) page = page.where('r.clientId', '>', req.cursor)
+    const ids = (await page.execute()).map((row) => row.clientId)
+    const clientIds = ids.slice(0, limit)
+    if (clientIds.length === 0) {
+      return { apps: [] }
+    }
+    const rows = await allowed()
+      .where('r.clientId', 'in', clientIds)
+      .select([
+        'r.clientId as clientId',
+        'r.allowedAt as allowedAt',
+        sql<string | null>`(
+          select a.json from space_record a
+          where a.uri = s.uri || '/' || s.did || ${`/${APPS_COLLECTION}/self`})`.as(
+          'appsJson',
+        ),
+      ])
+      .orderBy('r.clientId')
+      .orderBy('r.spaceUri')
+      .execute()
+    return {
+      apps: rows.map((row) => ({
+        clientId: row.clientId,
+        allowedAt: row.allowedAt ?? '',
+        appsJson: row.appsJson ?? '',
+      })),
+      cursor: ids.length > limit ? clientIds.at(-1) : undefined,
+    }
   },
 
   async getAudienceMutuals(req) {

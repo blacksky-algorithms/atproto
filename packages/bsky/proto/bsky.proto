@@ -2139,6 +2139,7 @@ service Service {
   rpc GetAudienceAccess(GetAudienceAccessRequest) returns (GetAudienceAccessResponse);
   rpc GetAudienceAccessFacts(GetAudienceAccessFactsRequest) returns (GetAudienceAccessFactsResponse);
   rpc RecordAudienceAccess(RecordAudienceAccessRequest) returns (RecordAudienceAccessResponse);
+  rpc ListAudienceApps(ListAudienceAppsRequest) returns (ListAudienceAppsResponse);
   rpc GetAudienceMutuals(GetAudienceMutualsRequest) returns (GetAudienceMutualsResponse);
   rpc SetAudienceQuoteDetached(SetAudienceQuoteDetachedRequest) returns (SetAudienceQuoteDetachedResponse);
   rpc GetAudienceRecords(GetAudienceRecordsRequest) returns (GetAudienceRecordsResponse);
@@ -2388,6 +2389,23 @@ message RecordAudienceAccessRequest {
 }
 
 message RecordAudienceAccessResponse {}
+
+message ListAudienceAppsRequest {
+  string did = 1;
+  int32 limit = 2;
+  string cursor = 3;
+}
+
+message AudienceApp {
+  string client_id = 1;
+  string allowed_at = 2;
+  string apps_json = 3;
+}
+
+message ListAudienceAppsResponse {
+  repeated AudienceApp apps = 1;
+  string cursor = 2;
+}
 
 message GetAudienceMutualsRequest {
   string did = 1;

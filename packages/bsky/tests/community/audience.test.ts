@@ -11,12 +11,14 @@ const LIST_SPACES = 'community.blacksky.audience.listSpaces'
 const ENSURE = 'community.blacksky.audience.ensure'
 const GET_SPACE = 'community.blacksky.audience.getSpace'
 const GET_MUTUALS = 'community.blacksky.audience.getMutuals'
+const LIST_APPS = 'community.blacksky.audience.listApps'
 const DETACH_QUOTE = 'community.blacksky.audience.detachQuote'
 const CID = 'bafyreiacsg6vsw7ppwbnowzsdgstulhrwftirtcnvkcbnfgvhwjrnzfmsu'
 
 const OUR_APP = 'https://ours.example/client-metadata.json'
 const THEIR_APP = 'https://theirs.example/client-metadata.json'
 const BAD_APP = 'https://bad.example/client-metadata.json'
+const OTHER_APP = 'https://other.example/client-metadata.json'
 
 const NAMES = [
   'alice',
@@ -217,12 +219,13 @@ describe('audience spaces', () => {
         await ensure('alice', aliceSpace),
         await getSpace('alice', did.alice),
         await xrpc(GET_MUTUALS, await as('alice', GET_MUTUALS)),
+        await xrpc(LIST_APPS, await as('alice', LIST_APPS)),
         await xrpc(DETACH_QUOTE, await as('alice', DETACH_QUOTE), {
           body: { post: `${aliceSpace}/${did.alice}/app.bsky.feed.post/a` },
         }),
       ]
       expect(answers.map((answer) => answer.status)).toEqual([
-        501, 501, 501, 501,
+        501, 501, 501, 501, 501,
       ])
       expect(
         await network.bsky.db.db.selectFrom('audience_space').execute(),
@@ -868,6 +871,106 @@ describe('audience spaces', () => {
       expect(
         await checkAccess(aliceSpace, { repo: did.bob, clientId }),
       ).toMatchObject({ status: 400 })
+    })
+  })
+
+  describe('listing the apps that may read', () => {
+    const OLD = '2026-01-01T00:00:00.000Z'
+
+    const apps = async (who: Name, params: Record<string, unknown> = {}) => {
+      const res = await xrpc(LIST_APPS, await as(who, LIST_APPS), { params })
+      expect(res.status).toBe(200)
+      return res.body as {
+        apps: { clientId: string; grantedAt: string }[]
+        cursor?: string
+      }
+    }
+
+    const listed = async (who: Name) =>
+      (await apps(who)).apps.map((app) => app.clientId)
+
+    const ask = (clientId: string) =>
+      access(aliceSpace, { repo: did.bob, clientId })
+
+    const request = (clientId: string) =>
+      network.bsky.db.db
+        .updateTable('audience_app_request')
+        .where('spaceUri', '=', aliceSpace)
+        .where('clientId', '=', clientId)
+
+    beforeAll(async () => {
+      await setApps(aliceSpace, null)
+      await network.bsky.db.db.deleteFrom('audience_app_request').execute()
+      for (const app of [THEIR_APP, OTHER_APP, BAD_APP]) {
+        await ask(app)
+      }
+    })
+
+    it('lists the apps that were let read, and since when, to the owner alone.', async () => {
+      const page = await apps('alice')
+      expect(page.cursor).toBeUndefined()
+      expect(page.apps.map((app) => app.clientId)).toEqual([
+        OTHER_APP,
+        THEIR_APP,
+      ])
+      for (const app of page.apps) {
+        expect(new Date(app.grantedAt).toISOString()).toBe(app.grantedAt)
+      }
+      expect(await apps('bob')).toEqual({ apps: [] })
+    })
+
+    it('leaves out an app the owner has blocked since it last asked.', async () => {
+      await setApps(aliceSpace, { block: [THEIR_APP] })
+      expect(await listed('alice')).toEqual([OTHER_APP])
+      await setApps(aliceSpace, { onlyAllowed: true, allow: [THEIR_APP] })
+      expect(await listed('alice')).toEqual([THEIR_APP])
+      await setApps(aliceSpace, null)
+      expect(await listed('alice')).toEqual([OTHER_APP, THEIR_APP])
+    })
+
+    it('keeps the time while an app goes on asking.', async () => {
+      await request(THEIR_APP)
+        .set({ allowedAt: OLD, lastAskedAt: OLD })
+        .execute()
+      await ask(THEIR_APP)
+      const [, theirs] = (await apps('alice')).apps
+      expect(theirs).toEqual({ clientId: THEIR_APP, grantedAt: OLD })
+    })
+
+    it('gives the time an app was let back in, not the first time.', async () => {
+      await setApps(aliceSpace, { block: [THEIR_APP] })
+      await ask(THEIR_APP)
+      await setApps(aliceSpace, null)
+      expect(await listed('alice')).toEqual([OTHER_APP])
+
+      await ask(THEIR_APP)
+      const [, theirs] = (await apps('alice')).apps
+      expect(theirs.clientId).toBe(THEIR_APP)
+      expect(theirs.grantedAt > OLD).toBe(true)
+    })
+
+    it('pages through them.', async () => {
+      const first = await apps('alice', { limit: 1 })
+      expect(first).toMatchObject({
+        apps: [{ clientId: OTHER_APP }],
+        cursor: OTHER_APP,
+      })
+      const second = await apps('alice', { limit: 1, cursor: first.cursor })
+      expect(second.apps.map((app) => app.clientId)).toEqual([THEIR_APP])
+      expect(second.cursor).toBeUndefined()
+    })
+
+    it('lists none for a space that is no longer current.', async () => {
+      const current = (active: boolean) =>
+        network.bsky.db.db
+          .updateTable('audience_space')
+          .set({ active })
+          .where('uri', '=', aliceSpace)
+          .execute()
+      await current(false)
+      expect(await listed('alice')).toEqual([])
+      await current(true)
+      expect(await listed('alice')).toEqual([OTHER_APP, THEIR_APP])
     })
   })
 

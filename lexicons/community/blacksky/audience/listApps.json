@@ -1,0 +1,51 @@
+{
+  "lexicon": 1,
+  "id": "community.blacksky.audience.listApps",
+  "defs": {
+    "main": {
+      "type": "query",
+      "description": "List the apps that have been let read the caller's audience spaces and still may. Requires auth.",
+      "parameters": {
+        "type": "params",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 50
+          },
+          "cursor": { "type": "string" }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": ["apps"],
+          "properties": {
+            "cursor": { "type": "string" },
+            "apps": {
+              "type": "array",
+              "items": { "type": "ref", "ref": "#app" }
+            }
+          }
+        }
+      }
+    },
+    "app": {
+      "type": "object",
+      "required": ["clientId", "grantedAt"],
+      "properties": {
+        "clientId": {
+          "type": "string",
+          "description": "The app's OAuth client ID."
+        },
+        "grantedAt": {
+          "type": "string",
+          "format": "datetime",
+          "description": "When the app was let read."
+        }
+      }
+    }
+  }
+}
