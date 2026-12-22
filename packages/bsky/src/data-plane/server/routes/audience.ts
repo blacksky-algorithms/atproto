@@ -61,6 +61,18 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
           .executeTakeFirstOrThrow()
         return { space: spaceView(updated) }
       }
+      // A new key would otherwise leave the takedown behind with the old space.
+      const refused = await txn.db
+        .selectFrom('audience_space')
+        .innerJoin('space_takedown', 'space_takedown.uri', 'audience_space.uri')
+        .where('audience_space.did', '=', did)
+        .where('audience_space.audience', '=', audience)
+        .where('audience_space.active', 'is', true)
+        .select('audience_space.uri')
+        .executeTakeFirst()
+      if (refused) {
+        return { takenDown: true }
+      }
       await txn.db
         .updateTable('audience_space')
         .set({ active: false, updatedAt: now })

@@ -333,6 +333,40 @@ describe('audience spaces', () => {
       ])
     })
 
+    it('does not replace a space that is taken down.', async () => {
+      const current = (await getSpace('hal', did.hal)).body.space
+      const next = mutualsSpace(did.hal, `mutuals-${TID.nextStr()}`)
+      const takedowns = network.bsky.db.db
+      await takedowns
+        .insertInto('space_takedown')
+        .values({
+          uri: current,
+          takedownRef: 'TEST',
+          createdAt: new Date().toISOString(),
+        })
+        .execute()
+      try {
+        expect(await ensure('hal', next)).toMatchObject({
+          status: 400,
+          body: { error: 'InvalidRequest' },
+        })
+        expect((await ensure('hal', current)).body.space).toBe(current)
+        expect((await getSpace('hal', did.hal)).body.space).toBe(current)
+        expect(
+          await takedowns
+            .selectFrom('audience_space')
+            .select('uri')
+            .where('uri', '=', next)
+            .execute(),
+        ).toEqual([])
+      } finally {
+        await takedowns
+          .deleteFrom('space_takedown')
+          .where('uri', '=', current)
+          .execute()
+      }
+    })
+
     it('ends with one current space when two arrive at once.', async () => {
       const spaces = [1, 2, 3, 4].map(() =>
         mutualsSpace(did.syncer, `mutuals-${TID.nextStr()}`),

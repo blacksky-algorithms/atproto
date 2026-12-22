@@ -2324,6 +2324,8 @@ message EnsureAudienceSpaceResponse {
   AudienceSpace space = 1;
   // The address was this account's space before and has been replaced.
   bool retired = 2;
+  // The account's current space is taken down, so it is not replaced.
+  bool taken_down = 3;
 }
 
 message GetAudienceSpaceRequest {
