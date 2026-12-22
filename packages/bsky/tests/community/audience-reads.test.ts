@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { TID, cidForCbor } from '@atproto/common'
-import { type SeedClient, TestNetwork } from '@atproto/dev-env'
+import { RecordRef, type SeedClient, TestNetwork } from '@atproto/dev-env'
 import type { AtUriString, DidString, HandleString } from '@atproto/syntax'
 import { engagementUris } from '../../src/hydration/audience.js'
 import { HydrationMap } from '../../src/hydration/util.js'
@@ -2242,6 +2242,34 @@ describe('reading audience spaces', () => {
       expect(await inRows('alice', p.g1, 'gina')).toEqual(unlisted)
       expect(await threadUris('gina', p.g1.uri)).toEqual([])
       await both('reposts', 'gina', p.g1.uri, [])
+    })
+  })
+
+  describe('a public record that points at a post in a space', () => {
+    it('tells nobody, and counts as no like or repost.', async () => {
+      const ref = new RecordRef(p.b1.uri, p.b1.cid)
+      await sc.like(did.carol, ref)
+      await sc.repost(did.carol, ref)
+      await sc.post(did.carol, 'carol quotes it', undefined, undefined, ref)
+      await sc.reply(did.carol, ref, ref, 'carol answers it')
+      await network.processAll()
+
+      const db = network.bsky.db.db
+      const told = await db
+        .selectFrom('notification')
+        .select(['did', 'reason'])
+        .where('author', '=', did.carol)
+        .where('reasonSubject', '=', p.b1.uri)
+        .execute()
+      expect(told).toEqual([])
+      for (const table of ['like', 'repost'] as const) {
+        const rows = await db
+          .selectFrom(table)
+          .select('uri')
+          .where('subject', '=', p.b1.uri)
+          .execute()
+        expect(rows).toEqual([])
+      }
     })
   })
 })
