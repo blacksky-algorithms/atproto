@@ -917,7 +917,7 @@ describe('reading audience spaces', () => {
         .execute()
       const uris = before.map((like) => like.uri)
       const { cid, createdAt } = before[0]
-      const odd = `${aliceSpace}/${did.bob}/${LIKE}/a__b`
+      const odd = `${aliceSpace}/${did.alice}/${LIKE}/a__b`
       const subject = { uri: p.a1.uri, cid: p.a1.cid }
       const indexedAt = new Date().toISOString()
       await db
@@ -936,7 +936,7 @@ describe('reading audience spaces', () => {
           uri: odd,
           cid,
           spaceUri: aliceSpace,
-          did: did.bob,
+          did: did.alice,
           collection: LIKE,
           rkey: 'a__b',
           rev: TID.nextStr(),
@@ -951,7 +951,7 @@ describe('reading audience spaces', () => {
           uri: odd,
           cid,
           spaceUri: aliceSpace,
-          creator: did.bob,
+          creator: did.alice,
           subject: p.a1.uri,
           subjectCid: p.a1.cid,
           createdAt,
@@ -970,7 +970,7 @@ describe('reading audience spaces', () => {
           cursor = page.cursor
         } while (cursor && seen.length < 10)
         expect(seen.sort()).toEqual(
-          [did.bob, did.bob, did.eve, did.frank].sort(),
+          [did.alice, did.bob, did.eve, did.frank].sort(),
         )
         const rows = await network.bsky.ctx.dataplane.getAudienceEngagement({
           subjectUri: p.a1.uri,

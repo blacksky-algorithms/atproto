@@ -6,7 +6,7 @@ import {
   down,
   up,
 } from '../../src/data-plane/server/db/migrations/20261217T120000000Z-add-space-records.js'
-import * as sortIndex from '../../src/data-plane/server/db/migrations/20261222T120000000Z-space-engagement-sort-index.js'
+import * as engagementIndexes from '../../src/data-plane/server/db/migrations/20261222T120000000Z-space-engagement-indexes.js'
 
 const NEW_TABLES = [
   'audience_app_request',
@@ -62,7 +62,7 @@ describe('space tables migration', () => {
     const run = db.db.transaction().execute(async (trx) => {
       const tx = trx as unknown as Kysely<unknown>
       const after = await describeSchema(tx)
-      await sortIndex.down(tx)
+      await engagementIndexes.down(tx)
       const between = await describeSchema(tx)
       expect(between).not.toEqual(after)
       await down(tx)
@@ -74,7 +74,7 @@ describe('space tables migration', () => {
       )
       await up(tx)
       expect(await describeSchema(tx)).toEqual(between)
-      await sortIndex.up(tx)
+      await engagementIndexes.up(tx)
       expect(await describeSchema(tx)).toEqual(after)
       throw undo
     })
@@ -100,6 +100,31 @@ describe('space tables migration', () => {
     await expect(insert(space('mutuals-3mzaaaaaaaa2b', true))).rejects.toThrow(
       'audience_space_did_audience_active_idx',
     )
+  })
+
+  it('allows one like and one repost per person and subject.', async () => {
+    const space =
+      'at:space/did:example:alice/community.blacksky.audience/mutuals'
+    for (const table of ['space_like', 'space_repost'] as const) {
+      const by = (rkey: string, creator: string) => ({
+        uri: `${space}/${creator}/${table}/${rkey}`,
+        cid: 'cid',
+        spaceUri: space,
+        creator,
+        subject: `${space}/did:example:alice/app.bsky.feed.post/p1`,
+        subjectCid: 'cid',
+        createdAt: '2026-12-17T00:00:00.000Z',
+        indexedAt: '2026-12-17T00:00:00.000Z',
+      })
+      const insert = (row: ReturnType<typeof by>) =>
+        db.db.insertInto(table).values(row).execute()
+
+      await insert(by('one', 'did:example:bob'))
+      await insert(by('one', 'did:example:carol'))
+      await expect(insert(by('two', 'did:example:bob'))).rejects.toThrow(
+        `${table}_unique_subject`,
+      )
+    }
   })
 
   it('sorts a post by the earlier of its created and indexed times.', async () => {
