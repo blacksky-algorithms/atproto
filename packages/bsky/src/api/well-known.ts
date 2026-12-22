@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import { didWebToUrl, isDidWeb } from '@atproto/did'
 import type { AppContext } from '../context.js'
+import { audienceServiceFragment } from './community/blacksky/audience/config.js'
 
 export const createRouter = (ctx: AppContext): Router => {
   const router = Router()
@@ -33,6 +34,11 @@ export const createRouter = (ctx: AppContext): Router => {
           {
             id: '#bsky_appview',
             type: 'BskyAppView',
+            serviceEndpoint,
+          },
+          {
+            id: `#${audienceServiceFragment()}`,
+            type: 'BlackskyAudienceService',
             serviceEndpoint,
           },
         ],
