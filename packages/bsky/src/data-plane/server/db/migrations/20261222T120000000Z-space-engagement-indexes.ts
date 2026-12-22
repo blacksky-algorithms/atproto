@@ -20,6 +20,12 @@ export async function up(db: Kysely<unknown>): Promise<void> {
       .on(table)
       .columns(['subject', 'creator'])
       .execute()
+    // Lets a page of who liked or reposted a post stop at its limit.
+    await db.schema
+      .createIndex(`${table}_subject_sort_at_idx`)
+      .on(table)
+      .columns(['subject', 'sortAt', 'uri'])
+      .execute()
     // Lets a feed read a space's likes and reposts newest first without sorting them.
     await db.schema.dropIndex(`${table}_space_idx`).execute()
     await db.schema
@@ -38,6 +44,7 @@ export async function down(db: Kysely<unknown>): Promise<void> {
       .on(table)
       .column('spaceUri')
       .execute()
+    await db.schema.dropIndex(`${table}_subject_sort_at_idx`).execute()
     await db.schema.dropIndex(`${table}_unique_subject`).execute()
     await db.schema
       .createIndex(`${table}_subject_creator_idx`)

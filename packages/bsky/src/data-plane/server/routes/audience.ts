@@ -54,7 +54,7 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
         .set({ active: false, updatedAt: now })
         .where('did', '=', did)
         .where('audience', '=', audience)
-        .where('active', '=', true)
+        .where('active', 'is', true)
         .execute()
       const created = await txn.db
         .insertInto('audience_space')
@@ -79,7 +79,8 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
       .selectAll()
       .where('did', '=', did)
       .where('audience', '=', audience)
-      .where('active', '=', true)
+      // The index on a person's active space is only used when this reads "is true".
+      .where('active', 'is', true)
       .where(mayAccess(sql.ref('audience_space.did'), boundDid(viewerDid)))
       .executeTakeFirst()
     return { space: space && spaceView(space) }

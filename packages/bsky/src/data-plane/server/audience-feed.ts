@@ -46,10 +46,10 @@ export const getAudienceTimelineRows = async (
   const res = await sql<AudienceFeedRow>`
     with readable as (
       select s.uri, s.did from audience_space s
-      where s.active and s.did = ${viewer}
+      where s.active is true and s.did = ${viewer}
       union all
       select s.uri, s.did from follow rf
-      join audience_space s on s.did = rf."subjectDid" and s.active
+      join audience_space s on s.did = rf."subjectDid" and s.active is true
       where rf.creator = ${viewer} and ${mayAccess(sql`s.did`, viewer)}
     )
     select i.* from readable sp cross join lateral (
