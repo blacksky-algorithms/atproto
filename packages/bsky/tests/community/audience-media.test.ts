@@ -25,6 +25,7 @@ const ENSURE = 'community.blacksky.audience.ensure'
 const GET_POSTS = 'app.bsky.feed.getPosts'
 const SYNCER_DID = 'did:web:syncer.test'
 const BLOB_METHOD = 'community.blacksky.internal.spaceBlob'
+const REFRESH_METHOD = 'community.blacksky.internal.spaceRefresh'
 const PUBLIC = 'https://bsky.public.url'
 const SETTINGS = [
   'BSKY_AUDIENCE_ENABLED',
@@ -80,6 +81,7 @@ describe('images of posts in audience spaces', () => {
   let syncer: http.Server
   const blobs = new Map<string, Buffer>()
   const asked: Asked[] = []
+  const told: { method?: string; iss?: string }[] = []
   let answer:
     | 'blob'
     | 'busy'
@@ -283,8 +285,22 @@ describe('images of posts in audience spaces', () => {
         res.writeHead(200, { 'content-type': 'application/octet-stream' })
         return res.end(blobs.get(url.searchParams.get('cid') ?? ''))
       }
-      if (url.pathname !== '/internal/v1/blob') return refuse(404, 'NotFound')
       const token = (req.headers.authorization ?? '').replace('Bearer ', '')
+      if (url.pathname === '/internal/v1/spaces/refresh') {
+        const claims = await verifyJwt(
+          token,
+          SYNCER_DID,
+          REFRESH_METHOD,
+          async () => network.bsky.ctx.signingKey.did(),
+        ).catch(() => null)
+        told.push({ method: req.method, iss: claims?.iss })
+        if (answer === 'busy') return refuse(503, 'Busy')
+        if (answer === 'when let')
+          await new Promise<void>((done) => (letGo = done))
+        res.writeHead(202, { 'content-type': 'application/json' })
+        return res.end('{}')
+      }
+      if (url.pathname !== '/internal/v1/blob') return refuse(404, 'NotFound')
       const claims = await verifyJwt(token, SYNCER_DID, BLOB_METHOD, async () =>
         network.bsky.ctx.signingKey.did(),
       ).catch(() => null)
@@ -1306,6 +1322,74 @@ describe('images of posts in audience spaces', () => {
           did: '',
         })
       }
+    })
+  })
+
+  describe('the syncer', () => {
+    const ensure = async (
+      name: Name,
+      key: string,
+      service = 'blacksky_audience',
+    ) => {
+      const res = await fetch(new URL(`/xrpc/${ENSURE}`, network.bsky.url), {
+        method: 'POST',
+        headers: {
+          ...(await network.serviceHeaders(did[name], ENSURE)),
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          space: `at:space/${did[name]}/${TYPE}/${key}`,
+          managingApp: `${network.bsky.serverDid}#${service}`,
+        }),
+      })
+      return res.status
+    }
+    const us = () => ({ method: 'POST', iss: network.bsky.serverDid })
+
+    it('is told of a space when it is first named, and not when it is named again.', async () => {
+      expect(told).toEqual([us()])
+      expect(await ensure('alice', 'mutuals')).toBe(200)
+      expect(await ensure('alice', 'mutuals', 'another')).toBe(200)
+      expect(await ensure('alice', 'mutuals')).toBe(200)
+      expect(told).toEqual([us()])
+    })
+
+    it('does not keep a space from being named when it refuses or does not answer.', async () => {
+      answer = 'busy'
+      expect(await ensure('bob', 'mutuals')).toBe(200)
+      expect(told).toEqual([us(), us()])
+      answer = 'when let'
+      const before = Date.now()
+      expect(await ensure('carol', 'mutuals')).toBe(200)
+      expect(Date.now() - before).toBeLessThan(3000)
+      letGo()
+      answer = 'blob'
+      expect(told).toEqual([us(), us(), us()])
+    })
+
+    it('is not told when none is named.', async () => {
+      const key = `mutuals-${TID.nextStr()}`
+      await withSetting(
+        'BSKY_AUDIENCE_MEDIA_SYNCER_URL',
+        undefined,
+        async () => {
+          expect(await ensure('bob', key)).toBe(200)
+        },
+      )
+      expect(told).toHaveLength(3)
+      await withSetting(
+        'BSKY_AUDIENCE_MEDIA_SYNCER_DID',
+        undefined,
+        async () => {
+          expect(await ensure('bob', `mutuals-${TID.nextStr()}`)).toBe(200)
+        },
+      )
+      expect(told).toHaveLength(3)
+    })
+
+    it('is not told of a space that was replaced.', async () => {
+      expect(await ensure('bob', 'mutuals')).toBe(400)
+      expect(told).toHaveLength(3)
     })
   })
 })

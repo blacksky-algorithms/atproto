@@ -92,7 +92,7 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
         })
         .returningAll()
         .executeTakeFirstOrThrow()
-      return { space: spaceView(created) }
+      return { space: spaceView(created), created: true }
     })
   },
 
