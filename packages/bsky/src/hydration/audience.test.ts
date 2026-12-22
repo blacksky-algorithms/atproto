@@ -38,7 +38,7 @@ const labelsOf = async (vals: string[], redact: DidString[]) => {
   return (
     found && {
       needsReview: found.needsReview,
-      vals: [...found.labels.values()].map((one) => one.val),
+      vals: [...found.labels.values()].map((one) => one?.val),
     }
   )
 }
