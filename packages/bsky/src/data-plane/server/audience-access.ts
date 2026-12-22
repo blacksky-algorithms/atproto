@@ -80,13 +80,6 @@ export const moderationNamed = (): string | undefined => {
   return isValidDid(did) ? did : undefined
 }
 
-/** The moderation account. While none is named, nothing in a space is read. */
-export const moderationDid = (): string => {
-  const did = moderationNamed()
-  if (!did) throw new Error('MOD_SERVICE_DID names no account')
-  return did
-}
-
 /** Refuses to start reading spaces while no moderation account is named. */
 export const assertModerationNamed = () => {
   if (process.env.BSKY_AUDIENCE_ENABLED === 'true' && !moderationNamed()) {
@@ -115,21 +108,26 @@ export const stands = (label: string, cid: UriSql) => {
 /**
  * Whether a `!takedown` label keeps the record at `uri` from `viewer`. One
  * counts from the moderation account, and from the space's owner, whose own
- * does not keep a record from the one who wrote it.
+ * does not keep a record from the one who wrote it. While no moderation
+ * account is named, every record is kept from everyone.
  */
 export const labelledDown = (
   uri: UriSql,
   owner: DidSql,
   writer: DidSql,
   viewer: DidSql,
-) => sql<SqlBool>`exists (
-  select 1 from space_label asl
-  join space_record alr
-    on alr.uri = asl.subject and alr."spaceUri" = asl."spaceUri"
-  where asl.subject = ${uri} and asl.val = ${TAKEDOWN}
-    and ${stands('asl', sql`alr.cid`)}
-    and (asl.src = ${moderationDid()}
-      or (asl.src = ${owner} and ${writer} is distinct from ${viewer})))`
+) => {
+  const moderation = moderationNamed()
+  if (!moderation) return sql<SqlBool>`true`
+  return sql<SqlBool>`exists (
+    select 1 from space_label asl
+    join space_record alr
+      on alr.uri = asl.subject and alr."spaceUri" = asl."spaceUri"
+    where asl.subject = ${uri} and asl.val = ${TAKEDOWN}
+      and ${stands('asl', sql`alr.cid`)}
+      and (asl.src = ${moderation}
+        or (asl.src = ${owner} and ${writer} is distinct from ${viewer})))`
+}
 
 /**
  * Whether `viewer` may open the record at `uri`: whole, or where `asQuoted`

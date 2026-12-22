@@ -27,4 +27,4 @@ This is the service entrypoint for the bsky appview. The entrypoint command shou
 - `BSKY_BSYNC_API_KEY` - API key for bsync service.
 - `BSKY_SEARCH_URL` - (alt. `BSKY_SEARCH_ENDPOINT`) -
 - `BSKY_LABELS_FROM_ISSUER_DIDS` - comma-separated list of labelers to always use for record labels.
-- `MOD_SERVICE_DID` - the DID of the mod service, used to receive service authed requests.
+- `MOD_SERVICE_DID` - the DID of the mod service, used to receive service authed requests. The data plane reads it too: while it is not set there, nothing in an audience space is read.

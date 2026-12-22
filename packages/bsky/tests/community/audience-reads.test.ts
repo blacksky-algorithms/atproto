@@ -2709,13 +2709,13 @@ describe('reading audience spaces', () => {
       const named = process.env.MOD_SERVICE_DID
       delete process.env.MOD_SERVICE_DID
       try {
-        const res = await call('bob', GET_POSTS, {
-          uris: [p.a1.uri],
-          audiences: '1',
-        })
-        expect(res.status).toBe(500)
-        expect(JSON.stringify(res.body)).not.toContain(p.a1.text)
-        expect((await timeline('bob', {}, null)).feed).toBeDefined()
+        for (const who of ['bob', 'alice'] as const) {
+          expect(await seenOn(who, p.a1, 'alice')).toEqual(nowhere)
+        }
+        // What is public is still read, by one who asks for spaces too.
+        const withSpaces = feedUris(await timeline('bob'))
+        expect(withSpaces).toEqual(feedUris(await timeline('bob', {}, null)))
+        expect(withSpaces.length).toBeGreaterThan(0)
       } finally {
         process.env.MOD_SERVICE_DID = named
       }
