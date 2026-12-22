@@ -4,7 +4,7 @@
   "defs": {
     "main": {
       "type": "procedure",
-      "description": "Detach the caller's post from an audience post that quotes it, or attach it again.",
+      "description": "Detach the caller's post from an audience post that quotes it, or attach it again. Requires auth.",
       "input": {
         "encoding": "application/json",
         "schema": {

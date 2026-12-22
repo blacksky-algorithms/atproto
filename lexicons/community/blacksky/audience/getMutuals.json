@@ -4,7 +4,7 @@
   "defs": {
     "main": {
       "type": "query",
-      "description": "List the accounts the caller follows that follow them back, newest follow first.",
+      "description": "List the accounts the caller follows that follow them back, newest follow first. Requires auth.",
       "parameters": {
         "type": "params",
         "properties": {
@@ -31,7 +31,7 @@
             "cursor": { "type": "string" },
             "count": {
               "type": "integer",
-              "description": "How many mutuals the caller has. Given with the first page only, and left out when the caller follows more accounts than the service counts through."
+              "description": "How many mutuals the caller has."
             },
             "mutuals": {
               "type": "array",

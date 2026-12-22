@@ -18,7 +18,7 @@
           "allow": {
             "type": "array",
             "maxLength": 100,
-            "description": "OAuth client IDs that may read, also when listed as blocked by default.",
+            "description": "OAuth client IDs that may read, even where a service would refuse them by default.",
             "items": { "type": "string", "format": "uri" }
           },
           "block": {

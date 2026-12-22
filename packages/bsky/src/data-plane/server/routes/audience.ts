@@ -11,7 +11,19 @@ const APPS_COLLECTION = 'community.blacksky.audience.apps'
 const MAX_SPACES_PAGE = 1000
 const DEFAULT_SPACES_PAGE = 500
 const APP_REQUEST_REFRESH_MS = 60 * 60 * 1000
-export const MAX_COUNTED_FOLLOWS = 10000
+const MUTUALS_COUNT_TIMEOUT_MS = 1000
+const STATEMENT_TIMED_OUT = '57014'
+
+/** What `count` finds within `timeoutMs`, or nothing once that time is up. */
+export const countWithin = (
+  db: Database,
+  timeoutMs: number,
+  count: (txn: Database) => Promise<number>,
+): Promise<number | undefined> =>
+  db.withStatementTimeout(timeoutMs, count).catch((err) => {
+    if (err?.code === STATEMENT_TIMED_OUT) return undefined
+    throw err
+  })
 
 const spaceView = (row: Selectable<AudienceSpace>) => ({
   uri: row.uri,
@@ -213,8 +225,8 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
   async getAudienceMutuals(req) {
     const { did, limit, cursor, query } = req
     const { ref } = db.db.dynamic
-    const mutuals = () =>
-      db.db
+    const mutuals = (on: Database = db) =>
+      on.db
         .selectFrom('follow')
         .where('follow.creator', '=', did)
         .where(mayAccess(boundDid(did), sql.ref('follow.subjectDid')))
@@ -237,35 +249,17 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
     page = paginate(page, { limit, cursor, keyset, tryIndex: true })
     const { items, cursor: next } = keyset.page(await page.execute(), limit)
 
-    // Counting checks every follow, so an account with more of them than this gets no count.
-    const counted =
+    // Counting checks every follow, so it is bounded by time, as the known followers query is.
+    const count =
       cursor || query
         ? undefined
-        : await db.db
-            .selectFrom(
-              db.db
-                .selectFrom('follow')
-                .where('follow.creator', '=', did)
-                .select('follow.subjectDid')
-                .limit(MAX_COUNTED_FOLLOWS + 1)
-                .as('followed'),
-            )
-            .select([
-              sql<number>`count(*)::int`.as('follows'),
-              sql<number>`(count(*) filter (where ${mayAccess(
-                boundDid(did),
-                sql.ref('followed.subjectDid'),
-              )}))::int`.as('mutuals'),
-            ])
-            .executeTakeFirstOrThrow()
-    return {
-      dids: items.map((row) => row.did),
-      cursor: next,
-      count:
-        counted && counted.follows <= MAX_COUNTED_FOLLOWS
-          ? counted.mutuals
-          : undefined,
-    }
+        : await countWithin(db, MUTUALS_COUNT_TIMEOUT_MS, (txn) =>
+            mutuals(txn)
+              .select(sql<number>`count(*)::int`.as('mutuals'))
+              .executeTakeFirstOrThrow()
+              .then((row) => row.mutuals),
+          )
+    return { dids: items.map((row) => row.did), cursor: next, count }
   },
 
   async setAudienceQuoteDetached(req) {
