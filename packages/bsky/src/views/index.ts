@@ -1,5 +1,5 @@
 import { HOUR, MINUTE, dedupeStrs, mapDefined } from '@atproto/common'
-import { getBlobCidString } from '@atproto/lex-data'
+import { type BlobRef, getBlobCidString } from '@atproto/lex-data'
 import {
   type $Typed,
   type Un$Typed,
@@ -25,6 +25,7 @@ import type {
 } from '../api/app/bsky/notification/grouping/grouping.js'
 import { parseSpaceRecordUri } from '../api/community/blacksky/space-uri.js'
 import type { Actor, ProfileViewerState } from '../hydration/actor.js'
+import { isSpaceUri } from '../hydration/audience.js'
 import {
   type AssociatedSiteStandardRecord,
   type SiteStandardDocument,
@@ -40,7 +41,7 @@ import {
   getStarterPackUriFromNotification,
   parseString,
 } from '../hydration/util.js'
-import type { ImageUriBuilder } from '../image/uri.js'
+import type { ImagePreset, ImageUriBuilder } from '../image/uri.js'
 import { app, site } from '../lexicons/index.js'
 import { viewsLogger } from '../logger.js'
 import type { Notification } from '../proto/bsky_pb.js'
@@ -194,6 +195,15 @@ export class Views {
       threadTagsHide: readonly string[]
       visibilityTagHide: string
       visibilityTagRankPrefix: string
+      audienceImage?: (
+        preset: ImagePreset,
+        recordUri: string,
+        cid: string,
+      ) => UriString | undefined
+      audienceVideo?: (
+        recordUri: string,
+        cid: string,
+      ) => { playlist: UriString; thumbnail: UriString } | undefined
     },
   ) {}
 
@@ -1122,13 +1132,13 @@ export class Views {
     options: { includeKnownLikers?: boolean } = {},
   ): Un$Typed<PostView> | undefined {
     const post = state.posts?.get(uri)
-    if (!post) return
-    const parsedUri = new AtUri(uri)
-    const authorDid = parsedUri.did
+    if (!post || this.hiddenInSpace(uri, state)) return
+    const authorDid = creatorFromUri(uri)
     const author = this.profileBasic(authorDid, state)
     if (!author) return
     const aggs = state.postAggs?.get(uri)
     const viewer = state.postViewers?.get(uri)
+    const limited = !!state.ctx?.audience?.get(uri)?.limited
     const knownLikers = options.includeKnownLikers
       ? this.knownLikers(uri, state)
       : undefined
@@ -1162,10 +1172,11 @@ export class Views {
             like: viewer.like,
             bookmarked: viewer.bookmarked,
             threadMuted: viewer.threadMuted,
-            replyDisabled: this.userReplyDisabled(uri, state),
+            replyDisabled: limited || this.userReplyDisabled(uri, state),
             embeddingDisabled: this.userPostEmbeddingDisabled(uri, state),
             pinned: this.viewerPinned(uri, state, authorDid),
             knownLikers,
+            limitedView: limited || undefined,
           }
         : undefined,
       labels,
@@ -1190,6 +1201,8 @@ export class Views {
       const repost = state.reposts?.get(item.repost.uri)
       if (!repost) return
       if (repost.record.subject.uri !== item.post.uri) return
+      // A post in a space is passed on only inside it.
+      if (isSpaceUri(item.post.uri) && !isSpaceUri(item.repost.uri)) return
       reason = this.reasonRepost(item.repost.uri, repost, state)
       if (!reason) return
     }
@@ -1221,6 +1234,8 @@ export class Views {
     if (!postRecord?.reply) return
     const rootUri = postRecord.reply.root.uri
     const parentUri = postRecord.reply.parent.uri
+    // What is public does not bring along what it answers in a space.
+    if (!isSpaceUri(uri) && [rootUri, parentUri].some(isSpaceUri)) return
     // Known likers are only hydrated for the root post. The parent is the root
     // itself in a direct reply, and clients render that object rather than the
     // separate root, so it has to be marked too.
@@ -1295,6 +1310,12 @@ export class Views {
     })
   }
 
+  // Whatever the state holds, a record in a space is shown only to the
+  // reader it was loaded for.
+  private hiddenInSpace(uri: string, state: HydrationState): boolean {
+    return isSpaceUri(uri) && !state.ctx?.audience?.get(uri)
+  }
+
   notFoundPost(uri: AtUriString): $Typed<NotFoundPost> {
     return app.bsky.feed.defs.notFoundPost.$build({
       uri,
@@ -1307,6 +1328,7 @@ export class Views {
     repost: Repost,
     state: HydrationState,
   ): $Typed<ReasonRepost> | undefined {
+    if (this.hiddenInSpace(uri, state)) return
     const creatorDid = creatorFromUri(uri)
     const creator = this.profileBasic(creatorDid, state)
     if (!creator) return
@@ -1399,6 +1421,14 @@ export class Views {
     })
   }
 
+  // What is public is not shown under what it answers in a space.
+  private answers(uri: AtUriString, state: HydrationState) {
+    const parentUri = state.posts?.get(uri)?.record.reply?.parent.uri
+    return parentUri && isSpaceUri(parentUri) && !isSpaceUri(uri)
+      ? undefined
+      : parentUri
+  }
+
   threadParent(
     childUri: AtUriString,
     rootUri: string,
@@ -1410,7 +1440,7 @@ export class Views {
     | $Typed<BlockedPost>
     | undefined {
     if (height < 1) return undefined
-    const parentUri = state.posts?.get(childUri)?.record.reply?.parent.uri
+    const parentUri = this.answers(childUri, state)
     if (!parentUri) return undefined
     if (
       !state.ctx?.include3pBlocks &&
@@ -1686,7 +1716,7 @@ export class Views {
     }
 
     // Not found.
-    const uri = state.posts?.get(childUri)?.record.reply?.parent.uri
+    const uri = this.answers(childUri, state)
     if (!uri) {
       return undefined
     }
@@ -2276,7 +2306,9 @@ export class Views {
     state: HydrationState,
     depth: number,
   ): $Typed<EmbedView> | undefined {
-    if (isImagesEmbedType(embed)) {
+    if (isSpaceUri(postUri)) {
+      return this.spaceEmbed(postUri, embed, state, depth)
+    } else if (isImagesEmbedType(embed)) {
       return this.imagesEmbed(creatorFromUri(postUri), embed)
     } else if (isVideoEmbedType(embed) || isCommunityVideoEmbedType(embed)) {
       return this.videoEmbed(creatorFromUri(postUri), embed)
@@ -2291,6 +2323,91 @@ export class Views {
     } else {
       return undefined
     }
+  }
+
+  // What a post in a space attaches is not public, so no public link to it
+  // is ever built here.
+  private spaceEmbed(
+    postUri: AtUriString,
+    embed: $Typed<Embed> | Unknown$TypedObject,
+    state: HydrationState,
+    depth: number,
+  ): $Typed<EmbedView> | undefined {
+    if (isRecordEmbedType(embed)) {
+      return this.recordEmbed(postUri, embed, state, depth)
+    } else if (isRecordWithMediaType(embed)) {
+      const media = this.spaceMedia(postUri, embed.media, state)
+      if (!media) return this.recordEmbed(postUri, embed.record, state, depth)
+      return app.bsky.embed.recordWithMedia.view.$build({
+        media,
+        record: this.recordEmbed(postUri, embed.record, state, depth, false),
+      })
+    }
+    return this.spaceMedia(postUri, embed, state)
+  }
+
+  private spaceMedia(
+    postUri: AtUriString,
+    embed: $Typed<Embed> | Unknown$TypedObject,
+    state: HydrationState,
+  ):
+    | $Typed<ImagesEmbedView>
+    | $Typed<GalleryEmbedView>
+    | $Typed<ExternalEmbedView>
+    | $Typed<VideoEmbedView>
+    | undefined {
+    const link = (preset: ImagePreset, blob: BlobRef) =>
+      this.opts.audienceImage?.(preset, postUri, getBlobCidString(blob))
+    const both = (blob: BlobRef) => {
+      const thumb = link('feed_thumbnail', blob)
+      const fullsize = link('feed_fullsize', blob)
+      return thumb && fullsize ? { thumb, fullsize } : undefined
+    }
+    if (isImagesEmbedType(embed)) {
+      const images = mapDefined(embed.images, (img) => {
+        const links = both(img.image)
+        return links && { ...links, alt: img.alt, aspectRatio: img.aspectRatio }
+      })
+      if (images.length !== embed.images.length) return undefined
+      return app.bsky.embed.images.view.$build({ images })
+    } else if (isGalleryEmbedType(embed)) {
+      const shown = embed.items.slice(0, GALLERY_SOFT_LIMIT)
+      const items = mapDefined(shown, (item) => {
+        const links = isGalleryImageEmbedType(item) && both(item.image)
+        if (!links || !isGalleryImageEmbedType(item)) return undefined
+        return app.bsky.embed.gallery.viewImage.$build({
+          thumbnail: links.thumb,
+          fullsize: links.fullsize,
+          alt: item.alt,
+          aspectRatio: item.aspectRatio,
+        })
+      })
+      if (!items.length) return undefined
+      return app.bsky.embed.gallery.view.$build({ items })
+    } else if (isExternalEmbedType(embed)) {
+      const { thumb, ...external } = embed.external
+      const view = this.externalEmbed(
+        creatorFromUri(postUri),
+        { ...embed, external },
+        state,
+      )
+      const own = thumb && link('feed_thumbnail', thumb)
+      return own
+        ? { ...view, external: { ...view.external, thumb: own } }
+        : view
+    } else if (isVideoEmbedType(embed) || isCommunityVideoEmbedType(embed)) {
+      const cid = getBlobCidString(embed.video)
+      const links = this.opts.audienceVideo?.(postUri, cid)
+      if (!links) return undefined
+      return app.bsky.embed.video.view.$build({
+        cid,
+        ...links,
+        alt: embed.alt,
+        aspectRatio: embed.aspectRatio,
+        presentation: embed.presentation,
+      })
+    }
+    return undefined
   }
 
   imagesEmbed(did: DidString, embed: ImagesEmbed): $Typed<ImagesEmbedView> {
@@ -2712,6 +2829,10 @@ export class Views {
   ): RecordEmbedView {
     const uri = embed.record.uri
     const parsedUri = new AtUri(uri)
+    // Nothing in a space is shown inside another post.
+    if (parsedUri.isSpace) {
+      return this.embedNotFound(uri)
+    }
     if (
       this.viewerBlockExists(parsedUri.did, state) ||
       (!state.ctx?.include3pBlocks && state.postBlocks?.get(postUri)?.embed)

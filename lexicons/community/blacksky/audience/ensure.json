@@ -1,0 +1,41 @@
+{
+  "lexicon": 1,
+  "id": "community.blacksky.audience.ensure",
+  "defs": {
+    "main": {
+      "type": "procedure",
+      "description": "Register the caller's audience space as their current one. Safe to repeat.",
+      "input": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": ["space", "managingApp"],
+          "properties": {
+            "space": {
+              "type": "string",
+              "description": "The caller's space, as a space-ref."
+            },
+            "managingApp": {
+              "type": "string",
+              "description": "The service named in the space's policy."
+            }
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "ref",
+          "ref": "community.blacksky.audience.defs#spaceView"
+        }
+      },
+      "errors": [
+        { "name": "InvalidSpace" },
+        {
+          "name": "RetiredSpace",
+          "description": "The space was replaced by a newer one and cannot be used again."
+        }
+      ]
+    }
+  }
+}

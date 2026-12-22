@@ -1,4 +1,5 @@
 import { Timestamp } from '@bufbuild/protobuf'
+import { isAtUriString } from '@atproto/syntax'
 import {
   AuthRequiredError,
   InvalidRequestError,
@@ -34,6 +35,12 @@ export default function (server: Server, ctx: AppContext) {
             })
           }
         } else if (com.atproto.repo.strongRef.$isTypeOf(subject)) {
+          // Refused, not answered with success, since no record in a space would change.
+          if (isAtUriString(subject.uri, { type: 'space' })) {
+            throw new InvalidRequestError(
+              'A record in a space cannot be taken down by this method',
+            )
+          }
           if (takedown.applied) {
             await ctx.dataplane.takedownRecord({
               recordUri: subject.uri,

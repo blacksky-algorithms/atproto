@@ -2,8 +2,8 @@ import type { Insertable } from 'kysely'
 import { chunkArray } from '@atproto/common'
 import { type Cid, parseCid } from '@atproto/lex-data'
 import { lexParse, lexStringify } from '@atproto/lex-json'
-import type { l } from '@atproto/lex-schema'
-import { AtUri } from '@atproto/syntax'
+import { l } from '@atproto/lex-schema'
+import { AtUri, isAtUriString } from '@atproto/syntax'
 import type { BackgroundQueue } from '../background.js'
 import type { DatabaseSchema } from '../db/database-schema.js'
 import type { Database } from '../db/index.js'
@@ -33,6 +33,8 @@ type RecordProcessorOptions<TSchema extends l.RecordSchema, TRow> = {
   ) => { notifs: Notif[]; toDelete: string[] }
   updateAggregates?: (db: DatabaseSchema, obj: TRow) => Promise<void>
   promoteDuplicateOnDelete?: boolean
+  /** The records this one points at. A public record that points into a space is not valid. */
+  refs?: (obj: l.InferInput<TSchema>) => (string | undefined)[]
 }
 
 type Notif = Insertable<Notification>
@@ -58,6 +60,14 @@ export class RecordProcessor<TSchema extends l.RecordSchema, TRow> {
 
   assertValidRecord(obj: unknown): asserts obj is l.InferInput<TSchema> {
     this.options.schema.check(obj)
+    const inSpace = this.options
+      .refs?.(obj as l.InferInput<TSchema>)
+      .find((uri) => isAtUriString(uri, { type: 'space' }))
+    if (inSpace) {
+      throw new l.LexValidationError([
+        new l.IssueInvalidFormat([], inSpace, 'at-uri'),
+      ])
+    }
   }
 
   async insertRecord(

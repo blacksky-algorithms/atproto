@@ -338,7 +338,11 @@ const notifsForInsert = (obj: IndexedPost) => {
     for (const embed of obj.embeds ?? []) {
       if ('embedUri' in embed) {
         const embedUri = new AtUri(embed.embedUri)
-        if (embedUri.collection === app.bsky.feed.post.$type) {
+        // A post in a space is shown inside no other post, so quoting one tells nobody.
+        if (
+          !embedUri.isSpace &&
+          embedUri.collection === app.bsky.feed.post.$type
+        ) {
           maybeNotify({
             did: embedUri.host,
             reason: NOTIFICATION_REASON.QUOTE,

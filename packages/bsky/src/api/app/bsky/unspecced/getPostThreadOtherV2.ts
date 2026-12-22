@@ -17,6 +17,7 @@ import {
   noRules,
 } from '../../../../pipeline.js'
 import type { Views } from '../../../../views/index.js'
+import { wantsAudiences } from '../../../community/blacksky/audience/util.js'
 import { resHeaders } from '../../../util.js'
 
 // No parents for hidden replies (it would be the anchor post).
@@ -46,6 +47,7 @@ export default function (server: Server, ctx: AppContext) {
         xrpcEndpoint: app.bsky.unspecced.getPostThreadOtherV2.$lxm,
         labelers,
         viewer,
+        audiences: wantsAudiences(req, viewer),
         includeTakedowns,
         include3pBlocks,
         skipViewerBlocks,
@@ -68,11 +70,10 @@ const skeleton = async (
   const { ctx, params } = inputs
   const anchor = await ctx.hydrator.resolveUri(params.anchor)
   try {
-    const res = await ctx.dataplane.getThread({
-      postUri: anchor,
-      above: ABOVE,
-      below: BELOW,
-    })
+    const res = await ctx.hydrator.getThreadUris(
+      { postUri: anchor, above: ABOVE, below: BELOW },
+      params.hydrateCtx,
+    )
     return {
       anchor,
       uris: res.uris as AtUriString[],

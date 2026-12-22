@@ -11,6 +11,7 @@ import { app } from '../../../../lexicons/index.js'
 import { createPipeline } from '../../../../pipeline.js'
 import { uriToDid as creatorFromUri } from '../../../../util/uris.js'
 import type { Views } from '../../../../views/index.js'
+import { wantsAudiences } from '../../../community/blacksky/audience/util.js'
 import { resHeaders } from '../../../util.js'
 
 export default function (server: Server, ctx: AppContext) {
@@ -37,6 +38,8 @@ export default function (server: Server, ctx: AppContext) {
         xrpcEndpoint: app.bsky.feed.getPosts.$lxm,
         labelers,
         viewer,
+        audiences: wantsAudiences(req, viewer),
+        audienceQuotes: true,
       })
 
       const results = await getPosts({ ...params, hydrateCtx }, ctx)

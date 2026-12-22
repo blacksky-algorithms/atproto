@@ -1,0 +1,35 @@
+{
+  "lexicon": 1,
+  "id": "community.blacksky.audience.apps",
+  "defs": {
+    "main": {
+      "type": "record",
+      "description": "Which apps may read an audience space, as chosen by its owner. Kept in the space itself.",
+      "key": "literal:self",
+      "record": {
+        "type": "object",
+        "required": ["createdAt"],
+        "properties": {
+          "onlyAllowed": {
+            "type": "boolean",
+            "default": false,
+            "description": "When true, only the apps in allow may read."
+          },
+          "allow": {
+            "type": "array",
+            "maxLength": 100,
+            "description": "OAuth client IDs that may read, also when listed as blocked by default.",
+            "items": { "type": "string", "format": "uri" }
+          },
+          "block": {
+            "type": "array",
+            "maxLength": 100,
+            "description": "OAuth client IDs that may not read.",
+            "items": { "type": "string", "format": "uri" }
+          },
+          "createdAt": { "type": "string", "format": "datetime" }
+        }
+      }
+    }
+  }
+}

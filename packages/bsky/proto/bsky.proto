@@ -1155,6 +1155,8 @@ message GetAuthorFeedRequest {
   string cursor = 3;
   FeedType feed_type = 4;
   bool include_community_posts = 5;
+  // Whoever is reading; posts in audience spaces are left out when empty.
+  string audience_viewer_did = 6;
 }
 
 message AuthorFeedItem {
@@ -1190,6 +1192,7 @@ message GetTimelineRequest {
   bool exclude_quotes = 6;
   string since = 7;
   bool include_community_posts = 8;
+  bool include_audience_posts = 9;
 }
 
 message GetTimelineResponse {
@@ -2122,6 +2125,20 @@ service Service {
   rpc GetCalendarEventViewerStates(GetCalendarEventViewerStatesRequest) returns (GetCalendarEventViewerStatesResponse);
   rpc GetCalendarEventRsvps(GetCalendarEventRsvpsRequest) returns (GetCalendarEventRsvpsResponse);
   rpc GetMyCalendarEvents(GetMyCalendarEventsRequest) returns (GetMyCalendarEventsResponse);
+
+  // Audience
+  rpc EnsureAudienceSpace(EnsureAudienceSpaceRequest) returns (EnsureAudienceSpaceResponse);
+  rpc GetAudienceSpace(GetAudienceSpaceRequest) returns (GetAudienceSpaceResponse);
+  rpc ListAudienceSpaces(ListAudienceSpacesRequest) returns (ListAudienceSpacesResponse);
+  rpc GetAudienceAccess(GetAudienceAccessRequest) returns (GetAudienceAccessResponse);
+  rpc GetAudienceAccessFacts(GetAudienceAccessFactsRequest) returns (GetAudienceAccessFactsResponse);
+  rpc RecordAudienceAccess(RecordAudienceAccessRequest) returns (RecordAudienceAccessResponse);
+  rpc GetAudienceMutuals(GetAudienceMutualsRequest) returns (GetAudienceMutualsResponse);
+  rpc SetAudienceQuoteDetached(SetAudienceQuoteDetachedRequest) returns (SetAudienceQuoteDetachedResponse);
+  rpc GetAudienceRecords(GetAudienceRecordsRequest) returns (GetAudienceRecordsResponse);
+  rpc GetAudienceThread(GetAudienceThreadRequest) returns (GetThreadResponse);
+  rpc GetAudienceEngagement(GetAudienceEngagementRequest) returns (GetAudienceEngagementResponse);
+  rpc GetAudienceBlob(GetAudienceBlobRequest) returns (GetAudienceBlobResponse);
 }
 
 
@@ -2280,6 +2297,168 @@ message CommunityPostView {
   // keyed by space and the feed only matters to the skeleton.
   string space_uri = 18;
   string projection_revision = 19;
+}
+
+message AudienceSpace {
+  string uri = 1;
+  string did = 2;
+  string audience = 3;
+  string managing_app = 4;
+  string created_at = 5;
+}
+
+message EnsureAudienceSpaceRequest {
+  string did = 1;
+  string uri = 2;
+  string audience = 3;
+  string managing_app = 4;
+}
+
+message EnsureAudienceSpaceResponse {
+  AudienceSpace space = 1;
+  // The address was this account's space before and has been replaced.
+  bool retired = 2;
+}
+
+message GetAudienceSpaceRequest {
+  string did = 1;
+  string audience = 2;
+  string viewer_did = 3;
+}
+
+message GetAudienceSpaceResponse {
+  AudienceSpace space = 1;
+}
+
+message ListAudienceSpacesRequest {
+  int32 limit = 1;
+  string cursor = 2;
+  string did = 3;
+}
+
+message ListAudienceSpacesResponse {
+  repeated string uris = 1;
+  string cursor = 2;
+}
+
+message AudienceAccessPair {
+  string space_uri = 1;
+  string did = 2;
+}
+
+message GetAudienceAccessRequest {
+  repeated AudienceAccessPair pairs = 1;
+}
+
+message GetAudienceAccessResponse {
+  repeated bool allowed = 1;
+}
+
+message GetAudienceAccessFactsRequest {
+  string space_uri = 1;
+  string repo = 2;
+  string mod_did = 3;
+}
+
+message GetAudienceAccessFactsResponse {
+  bool registered = 1;
+  bool active = 2;
+  string owner_did = 3;
+  bool may_access = 4;
+  bool was_writer = 5;
+  bool owner_blocks_mod = 6;
+  string apps_json = 7;
+}
+
+message RecordAudienceAccessRequest {
+  string space_uri = 1;
+  string writer_did = 2;
+  string client_id = 3;
+  bool client_allowed = 4;
+}
+
+message RecordAudienceAccessResponse {}
+
+message GetAudienceMutualsRequest {
+  string did = 1;
+  int32 limit = 2;
+  string cursor = 3;
+  string query = 4;
+}
+
+message GetAudienceMutualsResponse {
+  repeated string dids = 1;
+  string cursor = 2;
+  optional int32 count = 3;
+}
+
+message SetAudienceQuoteDetachedRequest {
+  string did = 1;
+  string post_uri = 2;
+  bool detached = 3;
+}
+
+message SetAudienceQuoteDetachedResponse {
+  bool found = 1;
+}
+
+message GetAudienceRecordsRequest {
+  repeated string uris = 1;
+  string viewer_did = 2;
+  // Also a post that quotes a post of the viewer, as a limited view.
+  bool include_quoting = 3;
+}
+
+// A record `viewer_did` may see. One that is missing, or that they may not
+// see, has an empty `record`.
+message AudienceRecord {
+  Record record = 1;
+  PostRecordMeta meta = 2;
+  int32 likes = 3;
+  int32 reposts = 4;
+  int32 replies = 5;
+  string viewer_like = 6;
+  string viewer_repost = 7;
+  // Shown only because it quotes a post of the viewer.
+  bool limited = 8;
+}
+
+message GetAudienceRecordsResponse {
+  repeated AudienceRecord records = 1;
+}
+
+// Who liked or reposted a post in an audience space, as far as `viewer_did`
+// may see.
+message GetAudienceEngagementRequest {
+  string subject_uri = 1;
+  string viewer_did = 2;
+  bool reposts = 3;
+  int32 limit = 4;
+  string cursor = 5;
+}
+
+message GetAudienceEngagementResponse {
+  repeated string uris = 1;
+  string cursor = 2;
+}
+
+// Whether a blob that a record in an audience space attaches may be served.
+message GetAudienceBlobRequest {
+  string record_uri = 1;
+  string cid = 2;
+}
+
+message GetAudienceBlobResponse {
+  bool servable = 1;
+  string space_uri = 2;
+  string did = 3;
+}
+
+message GetAudienceThreadRequest {
+  string post_uri = 1;
+  string viewer_did = 2;
+  int32 above = 3;
+  int32 below = 4;
 }
 
 message CheckCommunityMembershipRequest {

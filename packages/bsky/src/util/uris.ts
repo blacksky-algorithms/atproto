@@ -50,7 +50,9 @@ export function postUriToPostgateUri(postUri: string) {
 
 export function uriToDid(uri: string): DidString {
   // @NOTE URIs returned from the dataplane are always in DID form.
-  return new AtUri(uri).did
+  const parsed = new AtUri(uri)
+  // A space belongs to one account and holds records written by many.
+  return (parsed.isSpace && parsed.authorDid) || parsed.did
 }
 
 /**

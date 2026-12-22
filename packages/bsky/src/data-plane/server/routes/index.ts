@@ -5,6 +5,8 @@ import { Service } from '../../../proto/bsky_connect.js'
 import type { Database } from '../db/index.js'
 import activitySubscription from './activity-subscription.js'
 import { atmosphere } from './atmosphere.js'
+import audienceRecords from './audience-records.js'
+import audience from './audience.js'
 import badge from './badge.js'
 import blocks from './blocks.js'
 import bookmarks from './bookmarks.js'
@@ -44,6 +46,8 @@ export default (
     router.service(Service, {
       ...activitySubscription(db),
       ...atmosphere(db),
+      ...audience(db),
+      ...audienceRecords(db),
       ...blocks(db),
       ...bookmarks(db),
       ...calendar(db),

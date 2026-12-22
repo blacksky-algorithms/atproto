@@ -102,9 +102,15 @@ import getSubjectStatus from './com/atproto/admin/getSubjectStatus.js'
 import updateSubjectStatus from './com/atproto/admin/updateSubjectStatus.js'
 import resolveHandle from './com/atproto/identity/resolveHandle.js'
 import queryLabels from './com/atproto/label/queryLabels.js'
+import checkManagedSpaceAccess from './com/atproto/managedspace/checkAccess.js'
 import getRecord from './com/atproto/repo/getRecord.js'
 import fetchLabels from './com/atproto/temp/fetchLabels.js'
 import checkCommunityMembership from './community/blacksky/actor/checkMembership.js'
+import detachAudienceQuote from './community/blacksky/audience/detachQuote.js'
+import ensureAudienceSpace from './community/blacksky/audience/ensure.js'
+import getAudienceMutuals from './community/blacksky/audience/getMutuals.js'
+import getAudienceSpace from './community/blacksky/audience/getSpace.js'
+import listAudienceSpaces from './community/blacksky/audience/listSpaces.js'
 import getActorBadges from './community/blacksky/badge/getBadges.js'
 import grantBadge from './community/blacksky/badge/grantBadge.js'
 import revokeBadge from './community/blacksky/badge/revokeBadge.js'
@@ -248,6 +254,7 @@ export default function (server: Server, ctx: AppContext) {
   getRecord(server, ctx)
   fetchLabels(server, ctx)
   queryLabels(server, ctx)
+  checkManagedSpaceAccess(server, ctx)
   // internal.bsky
   internalGetProfiles(server, ctx)
   // community.blacksky
@@ -276,4 +283,9 @@ export default function (server: Server, ctx: AppContext) {
   listCommunityNotifications(server, ctx)
   getCommunityGroupedNotifications(server, ctx)
   projectSpaceRecords(server, ctx)
+  detachAudienceQuote(server, ctx)
+  ensureAudienceSpace(server, ctx)
+  getAudienceMutuals(server, ctx)
+  getAudienceSpace(server, ctx)
+  listAudienceSpaces(server, ctx)
 }

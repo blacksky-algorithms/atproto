@@ -145,6 +145,7 @@ export const makePlugin = (
 ) => {
   return new RecordProcessor(db, background, {
     schema: app.bsky.feed.like.main,
+    refs: (obj) => [obj.subject.uri, obj.via?.uri],
     insertFn,
     findDuplicate,
     deleteFn,

@@ -1,0 +1,23 @@
+{
+  "lexicon": 1,
+  "id": "community.blacksky.audience.defs",
+  "defs": {
+    "spaceView": {
+      "type": "object",
+      "required": ["space", "did", "audience", "managingApp", "createdAt"],
+      "properties": {
+        "space": {
+          "type": "string",
+          "description": "The space, as a space-ref."
+        },
+        "did": { "type": "string", "format": "did" },
+        "audience": { "type": "string", "knownValues": ["mutuals"] },
+        "managingApp": {
+          "type": "string",
+          "description": "The service that decides access to the space."
+        },
+        "createdAt": { "type": "string", "format": "datetime" }
+      }
+    }
+  }
+}
