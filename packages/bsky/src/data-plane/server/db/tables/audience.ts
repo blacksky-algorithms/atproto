@@ -25,6 +25,7 @@ export interface AudienceAppRequest {
   spaceUri: string
   clientId: string
   allowed: boolean
+  allowedAt: string | null
   firstAskedAt: string
   lastAskedAt: string
 }

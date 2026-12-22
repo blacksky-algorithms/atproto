@@ -7,6 +7,7 @@ import {
   up,
 } from '../../src/data-plane/server/db/migrations/20261217T120000000Z-add-space-records.js'
 import * as engagementIndexes from '../../src/data-plane/server/db/migrations/20261222T120000000Z-space-engagement-indexes.js'
+import * as appAllowedAt from '../../src/data-plane/server/db/migrations/20261222T130000000Z-audience-app-allowed-at.js'
 
 const NEW_TABLES = [
   'audience_app_request',
@@ -35,6 +36,8 @@ describe('space tables migration', () => {
 
   afterAll(async () => network?.close())
 
+  const SPACE = 'at:space/did:example:alice/community.blacksky.audience/mutuals'
+
   const describeSchema = async (db: Kysely<unknown>) => {
     const columns = await sql<{ table: string; definition: string }>`
       SELECT table_name AS table,
@@ -62,9 +65,12 @@ describe('space tables migration', () => {
     const run = db.db.transaction().execute(async (trx) => {
       const tx = trx as unknown as Kysely<unknown>
       const after = await describeSchema(tx)
+      await appAllowedAt.down(tx)
+      const indexed = await describeSchema(tx)
+      expect(indexed).not.toEqual(after)
       await engagementIndexes.down(tx)
       const between = await describeSchema(tx)
-      expect(between).not.toEqual(after)
+      expect(between).not.toEqual(indexed)
       await down(tx)
       const before = await describeSchema(tx)
       expect(before.filter(isNew)).toEqual([])
@@ -75,7 +81,45 @@ describe('space tables migration', () => {
       await up(tx)
       expect(await describeSchema(tx)).toEqual(between)
       await engagementIndexes.up(tx)
+      expect(await describeSchema(tx)).toEqual(indexed)
+      await appAllowedAt.up(tx)
       expect(await describeSchema(tx)).toEqual(after)
+      throw undo
+    })
+    await expect(run).rejects.toBe(undo)
+  })
+
+  it('dates an app that may read from when it first asked.', async () => {
+    const undo = new Error('undo')
+    const asked = (clientId: string, allowed: boolean) => ({
+      spaceUri: SPACE,
+      clientId,
+      allowed,
+      firstAskedAt: '2026-12-17T00:00:00.000Z',
+      lastAskedAt: '2026-12-20T00:00:00.000Z',
+    })
+    const run = db.db.transaction().execute(async (trx) => {
+      const tx = trx as unknown as Kysely<unknown>
+      await appAllowedAt.down(tx)
+      for (const row of [asked('allowed', true), asked('refused', false)]) {
+        await sql`
+          insert into audience_app_request
+            ("spaceUri", "clientId", allowed, "firstAskedAt", "lastAskedAt")
+          values (${row.spaceUri}, ${row.clientId}, ${row.allowed},
+            ${row.firstAskedAt}, ${row.lastAskedAt})
+        `.execute(tx)
+      }
+      await appAllowedAt.up(tx)
+      const rows = await trx
+        .selectFrom('audience_app_request')
+        .select(['clientId', 'allowedAt'])
+        .where('spaceUri', '=', SPACE)
+        .orderBy('clientId')
+        .execute()
+      expect(rows).toEqual([
+        { clientId: 'allowed', allowedAt: '2026-12-17T00:00:00.000Z' },
+        { clientId: 'refused', allowedAt: null },
+      ])
       throw undo
     })
     await expect(run).rejects.toBe(undo)
@@ -103,7 +147,6 @@ describe('space tables migration', () => {
   })
 
   const ENGAGEMENT = ['space_like', 'space_repost'] as const
-  const SPACE = 'at:space/did:example:alice/community.blacksky.audience/mutuals'
 
   const engagement = (
     table: (typeof ENGAGEMENT)[number],

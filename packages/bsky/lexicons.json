@@ -348,6 +348,7 @@
     "community.blacksky.audience.ensure",
     "community.blacksky.audience.getMutuals",
     "community.blacksky.audience.getSpace",
+    "community.blacksky.audience.listApps",
     "community.blacksky.audience.listSpaces",
     "community.blacksky.badge.getBadges",
     "community.blacksky.badge.grantBadge",
@@ -1839,6 +1840,10 @@
     "community.blacksky.audience.getSpace": {
       "uri": "file://../../lexicons/community/blacksky/audience/getSpace.json",
       "cid": "bafyreie7xbrtsvclqzk2yg7idpxsvwf2pnlfhu32bjzuf5umdr4cgr67jq"
+    },
+    "community.blacksky.audience.listApps": {
+      "uri": "file://../../lexicons/community/blacksky/audience/listApps.json",
+      "cid": "bafyreicwl7zubzr6gjlhqfvtdtt5d7jdecgebeqhuayxjwagubwrriphtq"
     },
     "community.blacksky.audience.listSpaces": {
       "uri": "file://../../lexicons/community/blacksky/audience/listSpaces.json",

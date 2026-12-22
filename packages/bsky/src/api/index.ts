@@ -110,6 +110,7 @@ import detachAudienceQuote from './community/blacksky/audience/detachQuote.js'
 import ensureAudienceSpace from './community/blacksky/audience/ensure.js'
 import getAudienceMutuals from './community/blacksky/audience/getMutuals.js'
 import getAudienceSpace from './community/blacksky/audience/getSpace.js'
+import listAudienceApps from './community/blacksky/audience/listApps.js'
 import listAudienceSpaces from './community/blacksky/audience/listSpaces.js'
 import getActorBadges from './community/blacksky/badge/getBadges.js'
 import grantBadge from './community/blacksky/badge/grantBadge.js'
@@ -287,5 +288,6 @@ export default function (server: Server, ctx: AppContext) {
   ensureAudienceSpace(server, ctx)
   getAudienceMutuals(server, ctx)
   getAudienceSpace(server, ctx)
+  listAudienceApps(server, ctx)
   listAudienceSpaces(server, ctx)
 }
