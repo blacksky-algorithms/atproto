@@ -15,7 +15,7 @@ import {
 } from '../../courier.js'
 import type { app } from '../../lexicons/index.js'
 import { Namespaces } from '../../stash.js'
-import { mayBeTold } from './audience-access.js'
+import { mayBeTold, moderationNamed } from './audience-access.js'
 import type { Database } from './db/index.js'
 import {
   GENERIC_PUSH_COPY,
@@ -606,7 +606,9 @@ export class NotificationPushBridge {
       ),
     )
     const untold = new Set(inSpaces)
-    if (inSpaces.length === 0 || !audienceEnabled()) return untold
+    if (inSpaces.length === 0 || !audienceEnabled() || !moderationNamed()) {
+      return untold
+    }
     const values = inSpaces.map(
       (row, i) =>
         sql`(${i}::int, ${row.did}::varchar, ${row.recordUri}::varchar, ${row.reasonSubject}::varchar, ${row.reason}::varchar)`,

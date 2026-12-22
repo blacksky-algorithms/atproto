@@ -248,4 +248,4 @@ function labelerDidToUri<T extends DidString>(did: T) {
 
 const IMPERSONATION_LABEL = 'impersonation'
 const TAKEDOWN_LABELS = ['!takedown', '!suspend']
-const NEEDS_REVIEW_LABEL = 'needs-review'
+export const NEEDS_REVIEW_LABEL = 'needs-review'

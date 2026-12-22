@@ -695,6 +695,7 @@ describe('notification push bridge', () => {
 
     beforeEach(async () => {
       vi.stubEnv('BSKY_AUDIENCE_ENABLED', 'true')
+      vi.stubEnv('MOD_SERVICE_DID', 'did:example:moderation')
       await insertAudienceFixtures()
     })
 
@@ -751,6 +752,16 @@ describe('notification push bridge', () => {
     it('is not announced while audiences are switched off.', async () => {
       vi.stubEnv('BSKY_AUDIENCE_ENABLED', '')
       expect(await flushed(await insertNotification(about))).toEqual([])
+    })
+
+    it('is not announced while no moderation account is named, though the rest is.', async () => {
+      vi.stubEnv('MOD_SERVICE_DID', '')
+      const sent = await flushed(
+        await insertNotification(about),
+        await insertNotification(),
+      )
+      expect(sent).toHaveLength(1)
+      expect(sent[0]).toMatchObject({ title: 'Alice liked your post' })
     })
 
     it('is not announced while it or what it is about is taken down.', async () => {

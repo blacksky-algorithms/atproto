@@ -5,6 +5,7 @@ import express from 'express'
 import { type HttpTerminator, createHttpTerminator } from 'http-terminator'
 import pg from 'pg'
 import { type Fetch, IdResolver, MemoryCache } from '@atproto/identity'
+import { assertModerationNamed } from './audience-access.js'
 import type { Database, DatabaseSchema } from './db/index.js'
 import {
   type NotificationPushBridge,
@@ -40,6 +41,7 @@ export class DataPlaneServer {
   }
 
   static async create(opts: DataPlaneServerOptions) {
+    assertModerationNamed()
     const {
       db,
       port,

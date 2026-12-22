@@ -1,4 +1,5 @@
 import { type RawBuilder, type SqlBool, sql } from 'kysely'
+import { isValidDid } from '@atproto/syntax'
 import { app } from '../../lexicons/index.js'
 
 const POST = app.bsky.feed.post.$type
@@ -12,8 +13,8 @@ export const READABLE = [
 
 /**
  * A DID as SQL: a column of the enclosing query or a bound value. The table
- * aliases used below (af, ab, alb, al, ali, aa, atd, ar, asp, apo, avr) must
- * not be used by a caller.
+ * aliases used below (af, ab, alb, al, ali, aa, atd, ar, asp, apo, avr, asl,
+ * alr) must not be used by a caller.
  */
 export type DidSql = RawBuilder<unknown>
 export type UriSql = RawBuilder<unknown>
@@ -69,6 +70,65 @@ export const mayOpenAsQuoted = (
 export const takenDown = (...uris: UriSql[]) => sql<SqlBool>`exists (
   select 1 from space_takedown atd where atd.uri in (${sql.join(uris)}))`
 
+const TAKEDOWN = '!takedown'
+
+const WHOLE_TIME = '^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$'
+
+/** The moderation account, when one is named. */
+export const moderationNamed = (): string | undefined => {
+  const did = (process.env.MOD_SERVICE_DID ?? '').split('#')[0]
+  return isValidDid(did) ? did : undefined
+}
+
+/** Refuses to start reading spaces while no moderation account is named. */
+export const assertModerationNamed = () => {
+  if (process.env.BSKY_AUDIENCE_ENABLED === 'true' && !moderationNamed()) {
+    throw new Error('BSKY_AUDIENCE_ENABLED needs MOD_SERVICE_DID to name it')
+  }
+}
+
+/**
+ * Whether `time` is in the one form the indexer stores a label's times in,
+ * which sorts as text. A time in another form is not one it stored.
+ */
+export const wholeTime = (time: UriSql) => sql<SqlBool>`${time} ~ ${WHOLE_TIME}`
+
+/**
+ * Whether the label row `label` stands for the version `cid` of a record. An
+ * end that is not a whole time is not taken to have come.
+ */
+export const stands = (label: string, cid: UriSql) => {
+  const version = sql.ref(`${label}.subjectCid`)
+  const until = sql.ref(`${label}.exp`)
+  return sql<SqlBool>`((${version} is null or ${version} = ${cid})
+    and (${until} is null or not ${wholeTime(until)}
+      or ${until} > ${new Date().toISOString()}))`
+}
+
+/**
+ * Whether a `!takedown` label keeps the record at `uri` from `viewer`. One
+ * counts from the moderation account, and from the space's owner, whose own
+ * does not keep a record from the one who wrote it. While no moderation
+ * account is named, every record is kept from everyone.
+ */
+export const labelledDown = (
+  uri: UriSql,
+  owner: DidSql,
+  writer: DidSql,
+  viewer: DidSql,
+) => {
+  const moderation = moderationNamed()
+  if (!moderation) return sql<SqlBool>`true`
+  return sql<SqlBool>`exists (
+    select 1 from space_label asl
+    join space_record alr
+      on alr.uri = asl.subject and alr."spaceUri" = asl."spaceUri"
+    where asl.subject = ${uri} and asl.val = ${TAKEDOWN}
+      and ${stands('asl', sql`alr.cid`)}
+      and (asl.src = ${moderation}
+        or (asl.src = ${owner} and ${writer} is distinct from ${viewer})))`
+}
+
 /**
  * Whether `viewer` may open the record at `uri`: whole, or where `asQuoted`
  * holds, as the limited view kept for the author of a post it quotes.
@@ -85,6 +145,7 @@ export const mayOpen = (
     and ar.collection in (${sql.join(READABLE)})
     and (ar.collection <> ${POST} or apo.uri is not null)
     and not ${takenDown(sql`ar.uri`, sql`asp.uri`)}
+    and not ${labelledDown(sql`ar.uri`, sql`asp.did`, sql`ar.did`, viewer)}
     and (${maySee(sql`asp.did`, sql`ar.did`, viewer)}
       or (${asQuoted}
         and ${mayOpenAsQuoted(sql`asp.did`, sql`ar.did`, viewer, sql`apo."quoteUri"`)})))`

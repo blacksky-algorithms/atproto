@@ -2417,6 +2417,8 @@ message GetAudienceRecordsRequest {
   bool include_quoting = 3;
   // Whatever is held, whoever may see it and whether or not it is taken down.
   bool moderator = 4;
+  // Whose labels the viewer takes, besides those of each space's owner.
+  repeated string labelers = 5;
 }
 
 // A record `viewer_did` may see. One that is missing, or that they may not
@@ -2431,6 +2433,8 @@ message AudienceRecord {
   string viewer_repost = 7;
   // Shown only because it quotes a post of the viewer.
   bool limited = 8;
+  // The labels on it that stand, each as a `com.atproto.label.defs#label`.
+  repeated bytes labels = 9;
 }
 
 message GetAudienceRecordsResponse {
@@ -2457,6 +2461,8 @@ message GetAudienceBlobRequest {
   string record_uri = 1;
   string cid = 2;
   bool moderator = 3;
+  // The link was made for the one who wrote the record.
+  bool writer = 4;
 }
 
 message GetAudienceBlobResponse {

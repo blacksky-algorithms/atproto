@@ -204,7 +204,7 @@ export class BskyAppView {
       threadTagsHide: [...config.threadTagsHide],
       visibilityTagHide: config.visibilityTagHide,
       visibilityTagRankPrefix: config.visibilityTagRankPrefix,
-      audienceImage: (preset, recordUri, cid, moderator) =>
+      audienceImage: (preset, recordUri, cid, moderator, writer) =>
         audienceMedia.audienceImageUrl(
           config.publicUrl,
           preset,
@@ -212,6 +212,7 @@ export class BskyAppView {
           cid,
           undefined,
           moderator,
+          writer,
         ),
       audienceVideo: (recordUri, cid) =>
         audienceMedia.audienceVideoUrls(videoUriBuilder, recordUri, cid),

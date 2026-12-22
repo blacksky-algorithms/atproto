@@ -867,6 +867,7 @@ export class Hydrator {
         publicationSubscriptions: options.externalPublicationSubscriptions,
       }),
     ])
+    if (ctx.audience) labels.merge(ctx.audience.labels(allPostUris))
     if (!ctx.includeTakedowns) {
       actionTakedownLabels(allPostUris, posts, labels)
     }
@@ -1930,6 +1931,7 @@ export class Hydrator {
       this.hydrateProfiles(uris.map(uriToAuthorDid), ctx),
       this.fetchCommunityPostsForNotifs(communityPostUris),
     ])
+    if (ctx.audience) labels.merge(ctx.audience.labels(uris))
     for (const [uri, post] of communityPostsMap) {
       posts.set(uri, post as any)
     }
@@ -2569,6 +2571,7 @@ export class Hydrator {
               serviceRefToDid(vals.viewer),
               !!vals.audienceQuotes,
               !!vals.audienceModerator,
+              availableLabelers,
             )
           : undefined,
     })

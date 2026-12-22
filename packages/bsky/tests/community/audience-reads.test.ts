@@ -89,6 +89,9 @@ describe('reading audience spaces', () => {
   // Set to read as someone with the operator's password instead of a token.
   let actingAs = false
 
+  // Set to name whose labels the reader takes.
+  let labelers: string | undefined
+
   const call = async (
     who: Name | null,
     nsid: string,
@@ -105,7 +108,12 @@ describe('reading audience spaces', () => {
       : actingAs
         ? { ...network.bsky.adminAuthHeaders(), 'appview-as-did': did[who] }
         : await network.serviceHeaders(did[who], nsid)
-    const res = await fetch(url, { headers })
+    const res = await fetch(url, {
+      headers:
+        labelers === undefined
+          ? headers
+          : { ...headers, 'atproto-accept-labelers': labelers },
+    })
     return { status: res.status, body: await res.json() }
   }
 
@@ -464,6 +472,47 @@ describe('reading audience spaces', () => {
     }
   }
 
+  // A label on `subject` while `run` runs, as an indexer would have stored it.
+  const labelled = async (
+    by: Name | 'moderation',
+    subject: Ref,
+    val: string,
+    run: () => Promise<void>,
+    extra: {
+      cid?: string | null
+      exp?: string
+      cts?: string
+      space?: string
+    } = {},
+  ) => {
+    const src =
+      by === 'moderation' ? network.bsky.ctx.cfg.modServiceDid : did[by]
+    const spaceUri = extra.space ?? aliceSpace
+    const uri = `${spaceUri}/${src}/com.atproto.label.record/${TID.nextStr()}`
+    await network.bsky.db.db
+      .insertInto('space_label')
+      .values({
+        uri,
+        spaceUri,
+        src,
+        subject: subject.uri,
+        subjectCid: extra.cid === undefined ? subject.cid : extra.cid,
+        val,
+        cts: extra.cts ?? at(50),
+        exp: extra.exp ?? null,
+        indexedAt: new Date().toISOString(),
+      })
+      .execute()
+    try {
+      await run()
+    } finally {
+      await network.bsky.db.db
+        .deleteFrom('space_label')
+        .where('uri', '=', uri)
+        .execute()
+    }
+  }
+
   beforeAll(async () => {
     network = await TestNetwork.create({
       dbPostgresSchema: 'bsky_tests_audience_reads',
@@ -500,6 +549,7 @@ describe('reading audience spaces', () => {
     await network.processAll()
 
     process.env.BSKY_AUDIENCE_ENABLED = 'true'
+    process.env.MOD_SERVICE_DID = network.bsky.ctx.cfg.modServiceDid
     const managingApp = `${network.bsky.serverDid}#blacksky_audience`
     for (const [who, space] of [
       ['alice', aliceSpace],
@@ -575,6 +625,7 @@ describe('reading audience spaces', () => {
 
   afterAll(async () => {
     delete process.env.BSKY_AUDIENCE_ENABLED
+    delete process.env.MOD_SERVICE_DID
     await network?.close()
   })
 
@@ -2108,6 +2159,32 @@ describe('reading audience spaces', () => {
       })
     })
 
+    it('leaves out what a label takes down, and shows a label on the rest.', async () => {
+      await labelled('moderation', p.b1, '!takedown', async () => {
+        expect(await heard('alice')).toEqual(
+          [bobLike.uri, bobRepost.uri].sort(),
+        )
+        expect(await counted('alice')).toBe(2)
+      })
+      expect(await heard('bob')).toContain(p.e1.uri)
+      await labelled('alice', p.e1, '!takedown', async () => {
+        expect(await heard('bob')).not.toContain(p.e1.uri)
+        expect(await heard('alice')).toEqual(forAlice())
+      })
+      await labelled('alice', p.b1, 'off-topic', async () => {
+        const told = await list('alice')
+        expect(told.find((one) => one.uri === p.b1.uri)?.labels).toEqual([
+          {
+            src: did.alice,
+            uri: p.b1.uri,
+            cid: p.b1.cid,
+            val: 'off-topic',
+            cts: at(50),
+          },
+        ])
+      })
+    })
+
     it('counts toward what is unread.', async () => {
       for (const nsid of [UNREAD, OUR_UNREAD]) {
         expect(await counted('alice', nsid)).toBe(3)
@@ -2479,6 +2556,393 @@ describe('reading audience spaces', () => {
       // A repost made in another space is not a repost of it.
       await both('reposts', 'alice', p.g1.uri, [])
       expect(await seenOn('alice', p.g1, 'gina')).toEqual(everywhere())
+    })
+  })
+
+  describe('a label', () => {
+    const labelsOn = async (who: Name, post: Ref, chosen?: Name) => {
+      labelers = did[chosen ?? 'hal']
+      try {
+        const found = await getPost(who, post.uri)
+        return (found?.labels as Body[]).map((one) => `${one.src} ${one.val}`)
+      } finally {
+        labelers = undefined
+      }
+    }
+    const moderationOpens = async (uri: string) => {
+      const url = new URL(`/xrpc/${GET_POSTS}`, network.bsky.url)
+      url.searchParams.append('uris', uri)
+      const { headers } = await network.ozone.ctx.appviewAuth(GET_POSTS)
+      const res = await fetch(url, { headers })
+      return ((await res.json()).posts as Body[]).map((one) => one.uri)
+    }
+
+    it('is shown to a reader who takes its labeler, and to all when the owner wrote it.', async () => {
+      await labelled('eve', p.b1, 'rude', async () => {
+        expect(await labelsOn('bob', p.b1)).toEqual([])
+        expect(await labelsOn('bob', p.b1, 'eve')).toEqual([`${did.eve} rude`])
+        expect(await labelsOn('bob', p.a1, 'eve')).toEqual([])
+      })
+      await labelled('alice', p.b1, 'off-topic', async () => {
+        expect(await labelsOn('bob', p.b1)).toEqual([`${did.alice} off-topic`])
+        expect((await getPost('eve', p.b1.uri))?.labels).toEqual([
+          {
+            src: did.alice,
+            uri: p.b1.uri,
+            cid: p.b1.cid,
+            val: 'off-topic',
+            cts: at(50),
+          },
+        ])
+        const res = await thread('eve', p.a1.uri)
+        const reply = (res.body.thread.replies as Body[]).find(
+          (one) => one.post.uri === p.b1.uri,
+        )
+        expect(reply?.post.labels).toMatchObject([{ val: 'off-topic' }])
+      })
+      // Who owns another space is nobody here.
+      await labelled('gina', p.b1, 'mine', async () => {
+        expect(await labelsOn('bob', p.b1)).toEqual([])
+      })
+    })
+
+    it('is not shown once it has run out, or on another version of the post.', async () => {
+      const ofAlice = (val: string) => [`${did.alice} ${val}`]
+      await labelled(
+        'alice',
+        p.b1,
+        'old',
+        async () => expect(await labelsOn('bob', p.b1)).toEqual([]),
+        { exp: at(59) },
+      )
+      await labelled(
+        'alice',
+        p.b1,
+        'soon',
+        async () => {
+          expect((await getPost('bob', p.b1.uri))?.labels).toEqual([
+            {
+              src: did.alice,
+              uri: p.b1.uri,
+              cid: p.b1.cid,
+              val: 'soon',
+              cts: at(50),
+              exp: at(120),
+            },
+          ])
+        },
+        { exp: at(120) },
+      )
+      await labelled(
+        'alice',
+        p.b1,
+        'other',
+        async () => expect(await labelsOn('bob', p.b1)).toEqual([]),
+        { cid: p.a5.cid },
+      )
+      await labelled(
+        'alice',
+        p.b1,
+        'any',
+        async () => {
+          expect(await labelsOn('bob', p.b1)).toEqual(ofAlice('any'))
+          expect(
+            (await getPost('bob', p.b1.uri))?.labels[0],
+          ).not.toHaveProperty('cid')
+        },
+        { cid: null },
+      )
+      await labelled(
+        'alice',
+        p.b1,
+        'elsewhere',
+        async () => expect(await labelsOn('bob', p.b1)).toEqual([]),
+        { space: ginaSpace },
+      )
+    })
+
+    it('is not shown when it is not written as a label is.', async () => {
+      const unshown = async () =>
+        expect(await labelsOn('bob', p.b1)).toEqual([])
+      await labelled('alice', p.b1, 'x'.repeat(129), async () => {
+        await unshown()
+        // Nor is it carried as far as where it would be read.
+        const held = await network.bsky.ctx.dataplane.getAudienceRecords({
+          uris: [p.b1.uri],
+          viewerDid: did.bob,
+        })
+        expect(held.records[0].record?.cid).toBe(p.b1.cid)
+        expect(held.records[0].labels).toEqual([])
+      })
+      await labelled('alice', p.b1, 'when', unshown, { cts: 'zzzz' })
+      await labelled('alice', p.b1, 'when', unshown, {
+        cts: '2026-12-16T12:00:00+01:00',
+      })
+      await labelled('alice', p.b1, 'until', unshown, { exp: 'zzzz' })
+      await labelled('alice', p.b1, 'until', unshown, {
+        exp: '2099-01-01T00:00:00+01:00',
+      })
+      await labelled('alice', p.b1, 'x'.repeat(128), async () =>
+        expect(await labelsOn('bob', p.b1)).toHaveLength(1),
+      )
+      // Nor does one that is not stand in for one that is.
+      await labelled(
+        'alice',
+        p.b1,
+        'twice',
+        () =>
+          labelled(
+            'alice',
+            p.b1,
+            'twice',
+            async () =>
+              expect((await getPost('bob', p.b1.uri))?.labels).toMatchObject([
+                { val: 'twice', cts: at(50) },
+              ]),
+            { cts: 'zzzz' },
+          ),
+        { cts: at(50) },
+      )
+    })
+
+    it('is read by nobody while no moderation account is named.', async () => {
+      const named = process.env.MOD_SERVICE_DID
+      delete process.env.MOD_SERVICE_DID
+      try {
+        for (const who of ['bob', 'alice'] as const) {
+          expect(await seenOn(who, p.a1, 'alice')).toEqual(nowhere)
+        }
+        // What is public is still read, by one who asks for spaces too.
+        const withSpaces = feedUris(await timeline('bob'))
+        expect(withSpaces).toEqual(feedUris(await timeline('bob', {}, null)))
+        expect(withSpaces.length).toBeGreaterThan(0)
+      } finally {
+        process.env.MOD_SERVICE_DID = named
+      }
+      expect(await getPost('bob', p.a1.uri)).toMatchObject({ uri: p.a1.uri })
+    })
+
+    it('is shown once when written twice, the newest of them.', async () => {
+      const times = async () =>
+        ((await getPost('bob', p.b1.uri))?.labels as Body[]).map(
+          (one) => one.cts,
+        )
+      const twice = (first: number, second: number, run: () => Promise<void>) =>
+        labelled(
+          'alice',
+          p.b1,
+          'twice',
+          () => labelled('alice', p.b1, 'twice', run, { cts: at(second) }),
+          { cts: at(first) },
+        )
+      await twice(50, 51, async () => expect(await times()).toEqual([at(51)]))
+      await twice(51, 50, async () => expect(await times()).toEqual([at(51)]))
+      await labelled(
+        'alice',
+        p.b1,
+        'twice',
+        async () => expect(await times()).toEqual([at(50)]),
+        { cts: at(50) },
+      )
+    })
+
+    it('is one of no more than twenty shown from one source.', async () => {
+      const db = network.bsky.db.db
+      const vals = Array.from({ length: 21 }, (_, i) => `l${i + 10}`)
+      const made = vals.map((val) => ({
+        uri: `${aliceSpace}/${did.alice}/com.atproto.label.record/${TID.nextStr()}`,
+        spaceUri: aliceSpace,
+        src: did.alice,
+        subject: p.a5.uri,
+        subjectCid: p.a5.cid,
+        val,
+        cts: at(50),
+        exp: null,
+        indexedAt: at(50),
+      }))
+      await db.insertInto('space_label').values(made).execute()
+      try {
+        const ofAlice = vals.slice(0, 20).map((val) => `${did.alice} ${val}`)
+        expect(await labelsOn('bob', p.a5)).toEqual(ofAlice)
+        // Whichever of the two sorts first, neither writes the other out.
+        for (const chosen of ['eve', 'hal'] as const) {
+          await labelled(chosen, p.a5, 'porn', async () => {
+            const shown = await labelsOn('bob', p.a5, chosen)
+            expect(shown).toHaveLength(21)
+            expect(shown).toEqual(
+              expect.arrayContaining([...ofAlice, `${did[chosen]} porn`]),
+            )
+          })
+        }
+      } finally {
+        await db
+          .deleteFrom('space_label')
+          .where('subject', '=', p.a5.uri)
+          .execute()
+      }
+    })
+
+    it('is not among public labels.', async () => {
+      await labelled('alice', p.b1, 'off-topic', async () => {
+        const res = await call(null, 'com.atproto.label.queryLabels', {
+          uriPatterns: [p.b1.uri],
+          sources: [did.alice],
+        })
+        expect(JSON.stringify(res.body)).not.toContain('off-topic')
+        expect(res.body.labels ?? []).toEqual([])
+      })
+    })
+
+    it('takes a post down for everyone, its author too, when the moderation account wrote it.', async () => {
+      await labelled('moderation', p.a5, '!takedown', async () => {
+        for (const who of ['bob', 'alice'] as const) {
+          expect(await seenOn(who, p.a5, 'alice')).toEqual(nowhere)
+          expect(await seenOn(who, p.a1, 'alice')).toEqual(everywhere())
+          expect(await inRows(who, p.a5, 'alice')).toEqual(unlisted)
+          expect(await threadUris(who, p.a5.uri)).toEqual([])
+        }
+        expect(await moderationOpens(p.a5.uri)).toEqual([p.a5.uri])
+      })
+      expect(await seenOn('bob', p.a5, 'alice')).toEqual(everywhere())
+    })
+
+    it('takes a reply down for all but who wrote it, when the owner wrote it.', async () => {
+      const before = await seenOn('bob', p.b1, 'bob')
+      const listedBefore = await inRows('bob', p.b1, 'bob')
+      expect(before.getPosts).toBe(true)
+      expect(listedBefore.authorFeed).toBe(true)
+      await labelled('alice', p.b1, '!takedown', async () => {
+        const res = await thread('eve', p.a1.uri)
+        expect(
+          res.body.thread.replies.map((reply: Body) => reply.post.uri),
+        ).toEqual([p.f1.uri])
+        expect(res.body.thread.post.replyCount).toBe(1)
+        for (const who of ['eve', 'alice'] as const) {
+          expect(await seenOn(who, p.b1, 'bob')).toEqual(nowhere)
+          expect(await inRows(who, p.b1, 'bob')).toEqual(unlisted)
+          expect(await threadUris(who, p.b1.uri)).toEqual([])
+        }
+        expect((await threadUris('eve', p.a1.uri)).sort()).toEqual(
+          [p.a1.uri, p.f1.uri, p.b2.uri].sort(),
+        )
+        expect(await seenOn('bob', p.b1, 'bob')).toEqual(before)
+        expect(await inRows('bob', p.b1, 'bob')).toEqual(listedBefore)
+        expect((await getPost('bob', p.a1.uri))?.replyCount).toBe(2)
+        expect(await threadUris('bob', p.a1.uri)).toContain(p.b1.uri)
+        expect(await threadUris('bob', p.b1.uri)).toContain(p.b1.uri)
+        expect((await getPost('bob', p.b1.uri))?.labels).toMatchObject([
+          { src: did.alice, val: '!takedown' },
+        ])
+      })
+    })
+
+    it('takes a like or a repost down, and stops counting it.', async () => {
+      const reposts = async (who: Name) => {
+        const listed = await rows(who, 'bob')
+        return {
+          timeline: listed.timeline.map((item) => item.repost),
+          authorFeed: listed.authorFeed.map((item) => item.repost),
+        }
+      }
+      await labelled('moderation', bobLike, '!takedown', async () => {
+        expect((await getPost('eve', p.a1.uri))?.likeCount).toBe(2)
+        const forBob = await getPost('bob', p.a1.uri)
+        expect(forBob?.likeCount).toBe(2)
+        expect(forBob?.viewer).not.toHaveProperty('like')
+        expect(forBob?.viewer.repost).toBe(bobRepost.uri)
+        await both('likes', 'eve', p.a1.uri, ['frank', 'eve'])
+        await both('likes', 'bob', p.a1.uri, ['frank', 'eve'])
+      })
+      await labelled('alice', bobLike, '!takedown', async () => {
+        expect((await getPost('eve', p.a1.uri))?.likeCount).toBe(2)
+        const forBob = await getPost('bob', p.a1.uri)
+        expect(forBob?.likeCount).toBe(3)
+        expect(forBob?.viewer.like).toBe(bobLike.uri)
+        await both('likes', 'eve', p.a1.uri, ['frank', 'eve'])
+        await both('likes', 'bob', p.a1.uri, ['frank', 'eve', 'bob'])
+      })
+      expect((await reposts('alice')).timeline).toContain(bobRepost.uri)
+      expect((await reposts('alice')).authorFeed).toContain(bobRepost.uri)
+      await labelled('moderation', bobRepost, '!takedown', async () => {
+        for (const who of ['alice', 'bob'] as const) {
+          const listed = await reposts(who)
+          expect(listed.timeline).not.toContain(bobRepost.uri)
+          expect(listed.authorFeed).not.toContain(bobRepost.uri)
+        }
+        const forBob = await getPost('bob', p.a1.uri)
+        expect(forBob?.repostCount).toBe(1)
+        expect(forBob?.viewer).not.toHaveProperty('repost')
+        await both('reposts', 'eve', p.a1.uri, ['frank'])
+      })
+      await labelled('alice', bobRepost, '!takedown', async () => {
+        const forAlice = await reposts('alice')
+        expect(forAlice.timeline).not.toContain(bobRepost.uri)
+        expect(forAlice.authorFeed).not.toContain(bobRepost.uri)
+        expect((await reposts('bob')).authorFeed).toContain(bobRepost.uri)
+        expect((await getPost('eve', p.a1.uri))?.repostCount).toBe(1)
+        const forBob = await getPost('bob', p.a1.uri)
+        expect(forBob?.repostCount).toBe(2)
+        expect(forBob?.viewer.repost).toBe(bobRepost.uri)
+        await both('reposts', 'eve', p.a1.uri, ['frank'])
+        await both('reposts', 'bob', p.a1.uri, ['frank', 'bob'])
+      })
+    })
+
+    it('takes a reposted post down, repost included.', async () => {
+      await labelled('moderation', p.a1, '!takedown', async () => {
+        expect(inSpaces(feedUris(await timeline('alice')))).not.toContain(
+          `repost:${p.a1.uri}`,
+        )
+        expect(
+          inSpaces(
+            feedUris(
+              await authorFeed('alice', 'bob', {
+                filter: 'posts_with_replies',
+              }),
+            ),
+          ),
+        ).toEqual([`repost:${p.f1.uri}`, p.b2.uri, p.b1.uri])
+        expect(await inRows('alice', p.a1, 'bob')).toEqual(unlisted)
+        expect(await inRows('bob', p.a1, 'bob')).toEqual(unlisted)
+        await both('likes', 'bob', p.a1.uri, [])
+        await both('reposts', 'alice', p.a1.uri, [])
+      })
+      expect(await inRows('alice', p.a1, 'bob')).toEqual(listed)
+    })
+
+    it('takes nothing down when it is not one that counts.', async () => {
+      const before = await seenOn('frank', p.b1, 'bob')
+      expect(before.getPosts).toBe(true)
+      const stays = async () => {
+        expect(await seenOn('frank', p.b1, 'bob')).toEqual(before)
+        expect((await getPost('frank', p.a1.uri))?.replyCount).toBe(2)
+      }
+      // By a mutual, and by who owns another space.
+      await labelled('eve', p.b1, '!takedown', stays)
+      await labelled('eve', p.b1, '!takedown', async () =>
+        expect(await labelsOn('frank', p.b1, 'eve')).toEqual([
+          `${did.eve} !takedown`,
+        ]),
+      )
+      await labelled('gina', p.b1, '!takedown', stays)
+      // Run out, for another version, kept for another space, another label.
+      await labelled('moderation', p.b1, '!takedown', stays, { exp: at(59) })
+      await labelled('moderation', p.b1, '!takedown', stays, {
+        cid: p.a5.cid,
+      })
+      await labelled('moderation', p.b1, '!takedown', stays, {
+        space: ginaSpace,
+      })
+      await labelled('moderation', p.b1, '!hide', stays)
+      const gone = async () =>
+        expect(await seenOn('frank', p.b1, 'bob')).toEqual(nowhere)
+      await labelled('moderation', p.b1, '!takedown', gone, { exp: at(120) })
+      await labelled('moderation', p.b1, '!takedown', gone, { cid: null })
+      // An end that cannot be told from now is not taken to have come.
+      await labelled('moderation', p.b1, '!takedown', gone, {
+        exp: '2020-01-01T00:00:00+01:00',
+      })
+      await labelled('moderation', p.b1, '!takedown', gone, { exp: 'zzzz' })
     })
   })
 
