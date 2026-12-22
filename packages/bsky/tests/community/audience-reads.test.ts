@@ -2245,6 +2245,48 @@ describe('reading audience spaces', () => {
     })
   })
 
+  describe('a method that only knows public records', () => {
+    const send = async (
+      nsid: string,
+      headers: Record<string, string>,
+      body: unknown,
+    ) => {
+      const res = await fetch(new URL(`/xrpc/${nsid}`, network.bsky.url), {
+        method: 'POST',
+        headers: { ...headers, 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      return res.status
+    }
+
+    it('refuses to take down a record in a space.', async () => {
+      const status = await send(
+        'com.atproto.admin.updateSubjectStatus',
+        network.bsky.adminAuthHeaders(),
+        {
+          subject: {
+            $type: 'com.atproto.repo.strongRef',
+            uri: p.a1.uri,
+            cid: p.a1.cid,
+          },
+          takedown: { applied: true, ref: 'test' },
+        },
+      )
+      expect(status).toBe(400)
+      expect(await seenOn('bob', p.a1, 'alice')).toEqual(everywhere())
+    })
+
+    it('refuses to bookmark a post in a space.', async () => {
+      const nsid = 'app.bsky.bookmark.createBookmark'
+      const status = await send(
+        nsid,
+        await network.serviceHeaders(did.bob, nsid),
+        { uri: p.a1.uri, cid: p.a1.cid },
+      )
+      expect(status).toBe(400)
+    })
+  })
+
   describe('a public record that points at a post in a space', () => {
     it('tells nobody, and counts as no like or repost.', async () => {
       const ref = new RecordRef(p.b1.uri, p.b1.cid)
