@@ -6,6 +6,9 @@ const firstSpace = 'at://did:plc:tenant/space/community.blacksky.feed/first'
 const secondSpace = 'at://did:plc:tenant/space/community.blacksky.feed/second'
 const firstPost = `${firstSpace}/did:plc:alice/app.bsky.feed.post/3kfirst`
 const secondPost = `${secondSpace}/did:plc:alice/app.bsky.feed.post/3ksecond`
+const audience = 'at:space/did:plc:alice/community.blacksky.audience/mutuals'
+const audiencePost = `${audience}/did:plc:alice/app.bsky.feed.post/3kpost`
+const audienceReply = `${audience}/did:plc:bob/app.bsky.feed.post/3kreply`
 
 describe(classifyNotificationDomain, () => {
   test.each([
@@ -42,6 +45,36 @@ describe(classifyNotificationDomain, () => {
     {
       note: 'cross-space pair',
       notification: { uri: firstPost, reasonSubject: secondPost },
+      expected: { type: 'invalid' },
+    },
+    {
+      note: 'audience record without subject',
+      notification: { uri: audiencePost },
+      expected: { type: 'audience' },
+    },
+    {
+      note: 'audience record with audience subject',
+      notification: { uri: audienceReply, reasonSubject: audiencePost },
+      expected: { type: 'audience' },
+    },
+    {
+      note: 'audience record with public subject',
+      notification: { uri: audiencePost, reasonSubject: publicPost },
+      expected: { type: 'audience' },
+    },
+    {
+      note: 'public record with audience subject',
+      notification: { uri: publicPost, reasonSubject: audiencePost },
+      expected: { type: 'invalid' },
+    },
+    {
+      note: 'audience record with space subject',
+      notification: { uri: audienceReply, reasonSubject: firstPost },
+      expected: { type: 'invalid' },
+    },
+    {
+      note: 'space record with audience subject',
+      notification: { uri: firstPost, reasonSubject: audiencePost },
       expected: { type: 'invalid' },
     },
     {

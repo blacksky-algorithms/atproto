@@ -172,7 +172,9 @@ function subjectCollection(row: NotificationRow): string | undefined {
   return uriCollection(row.reasonSubject)
 }
 
+// A push is read outside the space, so it never carries words written in one.
 function isTextPostUri(uri: string): boolean {
+  if (uri.startsWith('at:space/')) return false
   const collection = uriCollection(uri)
   return collection !== undefined && POST_TEXT_COLLECTIONS.has(collection)
 }

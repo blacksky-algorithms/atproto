@@ -4,6 +4,7 @@ import {
   afterAll,
   afterEach,
   beforeAll,
+  beforeEach,
   describe,
   expect,
   it,
@@ -20,10 +21,18 @@ import {
   shouldPushForReason,
   toCourierNotification,
 } from '../../src/data-plane/server/notification-push-bridge.js'
-import { GENERIC_PUSH_COPY } from '../../src/data-plane/server/notification-push-copy.js'
+import {
+  GENERIC_PUSH_COPY,
+  snippetUriForRow,
+} from '../../src/data-plane/server/notification-push-copy.js'
 import { Namespaces } from '../../src/stash.js'
 
 const GATED_SPACE = 'at://did:plc:tenant/space/community.blacksky.feed/private'
+const AUDIENCE =
+  'at:space/did:plc:recipient/community.blacksky.audience/mutuals'
+const AUDIENCE_POST = `${AUDIENCE}/did:plc:recipient/app.bsky.feed.post/root`
+const AUDIENCE_REPLY = `${AUDIENCE}/did:plc:actor/app.bsky.feed.post/reply`
+const AUDIENCE_WORDS = 'only for mutuals'
 
 describe('notification push bridge', () => {
   let db: Database
@@ -51,6 +60,10 @@ describe('notification push bridge', () => {
     await db.db.deleteFrom('post').execute()
     await db.db.deleteFrom('repost').execute()
     await db.db.deleteFrom('community_post').execute()
+    await db.db.deleteFrom('space_takedown').execute()
+    await db.db.deleteFrom('space_post').execute()
+    await db.db.deleteFrom('space_record').execute()
+    await db.db.deleteFrom('audience_space').execute()
     await db.db.deleteFrom('profile').execute()
     await db.db.deleteFrom('actor_block').execute()
     await db.db.deleteFrom('mute').execute()
@@ -657,6 +670,258 @@ describe('notification push bridge', () => {
     }
   })
 
+  describe('what touches an audience space', () => {
+    const reply = { recordUri: AUDIENCE_REPLY, reason: 'reply' } as const
+    const about = { ...reply, reasonSubject: AUDIENCE_POST }
+    const pushed = async (run: (bridge: NotificationPushBridge) => unknown) => {
+      const pushNotifications = vi.fn().mockResolvedValue({})
+      await run(createBridge(pushNotifications))
+      return pushNotifications.mock.calls.flatMap(
+        ([req]) => req.notifications as { recipientDid: string }[],
+      )
+    }
+    const flushed = async (...rows: NotificationRow[]) =>
+      pushed((bridge) => bridge.flushOnceForTest(rows.map((row) => row.id)))
+    const takedown = (uri: string) =>
+      db.db
+        .insertInto('space_takedown')
+        .values({ uri, takedownRef: 'TEST', createdAt: now() })
+        .execute()
+    const unfollow = () =>
+      db.db
+        .deleteFrom('follow')
+        .where('creator', '=', 'did:plc:actor')
+        .execute()
+
+    beforeEach(async () => {
+      vi.stubEnv('BSKY_AUDIENCE_ENABLED', 'true')
+      await insertAudienceFixtures()
+    })
+
+    afterEach(() => {
+      vi.unstubAllEnvs()
+    })
+
+    it('is announced to one who may open it, without its words.', async () => {
+      const sent = await flushed(
+        await insertNotification({ ...about, did: 'did:plc:stranger' }),
+        await insertNotification(about),
+      )
+      expect(sent).toHaveLength(1)
+      expect(sent[0]).toMatchObject({
+        recipientDid: 'did:plc:recipient',
+        title: 'Alice replied to your post',
+      })
+      expect(JSON.stringify(sent)).not.toContain(AUDIENCE_WORDS)
+      await expect(outboxRows()).resolves.toHaveLength(0)
+    })
+
+    it('gives a push none of its words.', () => {
+      const like = `${AUDIENCE}/did:plc:actor/app.bsky.feed.like/like`
+      const publicPost = 'at://did:plc:actor/app.bsky.feed.post/abc'
+      expect(snippetUriForRow(notificationRow(about))).toBeUndefined()
+      expect(
+        snippetUriForRow(
+          notificationRow({ recordUri: like, reasonSubject: AUDIENCE_POST }),
+        ),
+      ).toBeUndefined()
+      expect(
+        snippetUriForRow(
+          notificationRow({ recordUri: publicPost, reason: 'reply' }),
+        ),
+      ).toBe(publicPost)
+    })
+
+    it('is not announced to one who is not a mutual.', async () => {
+      await unfollow()
+      expect(
+        await flushed(
+          await insertNotification(about),
+          await insertNotification({ ...reply, reasonSubject: null }),
+        ),
+      ).toEqual([])
+      await expect(outboxRows()).resolves.toHaveLength(0)
+    })
+
+    it('is not announced once its space was replaced.', async () => {
+      await db.db.updateTable('audience_space').set({ active: false }).execute()
+      expect(await flushed(await insertNotification(about))).toEqual([])
+    })
+
+    it('is not announced while audiences are switched off.', async () => {
+      vi.stubEnv('BSKY_AUDIENCE_ENABLED', '')
+      expect(await flushed(await insertNotification(about))).toEqual([])
+    })
+
+    it('is not announced while it or what it is about is taken down.', async () => {
+      for (const uri of [AUDIENCE_REPLY, AUDIENCE_POST, AUDIENCE]) {
+        await takedown(uri)
+        expect(await flushed(await insertNotification(about))).toEqual([])
+        await db.db.deleteFrom('space_takedown').execute()
+      }
+      expect(await flushed(await insertNotification(about))).toHaveLength(1)
+    })
+
+    it('is not announced when it was never written there.', async () => {
+      const unwritten = `${AUDIENCE}/did:plc:actor/app.bsky.feed.post/none`
+      expect(
+        await flushed(
+          await insertNotification({ ...about, recordUri: unwritten }),
+          await insertNotification({ ...reply, reasonSubject: unwritten }),
+        ),
+      ).toEqual([])
+    })
+
+    it('is not announced as being about a post kept for a community.', async () => {
+      const kept =
+        'at://did:plc:tenant/space/community.blacksky.feed/main/did:plc:recipient/app.bsky.feed.post/kept'
+      expect(
+        await flushed(
+          await insertNotification({ ...reply, reasonSubject: kept }),
+        ),
+      ).toEqual([])
+      expect(
+        await flushed(
+          await insertNotification({ ...reply, reasonSubject: null }),
+        ),
+      ).toHaveLength(1)
+    })
+
+    it('is not announced as what a public record is about.', async () => {
+      expect(
+        await flushed(
+          await insertNotification({ reasonSubject: AUDIENCE_POST }),
+        ),
+      ).toEqual([])
+    })
+
+    it('does not hold back what is public.', async () => {
+      await unfollow()
+      const sent = await flushed(
+        await insertNotification(about),
+        await insertNotification(),
+        await insertNotification({ ...about, did: 'did:plc:stranger' }),
+      )
+      expect(sent).toHaveLength(1)
+      expect(sent[0]).toMatchObject({ title: 'Alice liked your post' })
+    })
+
+    it('is not announced in a thread its recipient muted.', async () => {
+      const later = `${AUDIENCE}/did:plc:recipient/app.bsky.feed.post/later`
+      await insertAudiencePost(later, 'did:plc:recipient', AUDIENCE_POST)
+      const told = {
+        did: 'did:plc:actor',
+        author: 'did:plc:recipient',
+        recordUri: later,
+        reason: 'reply',
+        reasonSubject: AUDIENCE_REPLY,
+      } as const
+      expect(await flushed(await insertNotification(told))).toHaveLength(1)
+      await insertThreadMute('did:plc:actor', AUDIENCE_POST)
+      expect(await flushed(await insertNotification(told))).toEqual([])
+    })
+
+    it('is asked again each time a push is tried anew.', async () => {
+      const row = await insertNotification(about)
+      await insertOutbox(row)
+      const again = () =>
+        pushed((bridge) => bridge.processRetryBatchOnceForTest())
+      await takedown(AUDIENCE_REPLY)
+      expect(await again()).toEqual([])
+      await expect(outboxRows()).resolves.toHaveLength(0)
+
+      await db.db.deleteFrom('space_takedown').execute()
+      await insertOutbox(row)
+      expect(await again()).toHaveLength(1)
+    })
+  })
+
+  async function insertAudienceFixtures() {
+    await insertCopyFixtures()
+    await db.db
+      .insertInto('actor')
+      .values({
+        did: 'did:plc:recipient',
+        handle: 'recipient.test',
+        indexedAt: now(),
+      })
+      .execute()
+    for (const [creator, subjectDid] of [
+      ['did:plc:actor', 'did:plc:recipient'],
+      ['did:plc:recipient', 'did:plc:actor'],
+    ]) {
+      await db.db
+        .insertInto('follow')
+        .values({
+          uri: `at://${creator}/app.bsky.graph.follow/mutual`,
+          cid: 'bafyfollowcid',
+          creator,
+          subjectDid,
+          createdAt: now(),
+          indexedAt: now(),
+        })
+        .execute()
+    }
+    await db.db
+      .insertInto('audience_space')
+      .values({
+        uri: AUDIENCE,
+        did: 'did:plc:recipient',
+        audience: 'mutuals',
+        managingApp: 'did:web:appview.test#blacksky_audience',
+        createdAt: now(),
+        updatedAt: now(),
+      })
+      .execute()
+    await insertAudiencePost(AUDIENCE_POST, 'did:plc:recipient', null)
+    await insertAudiencePost(AUDIENCE_REPLY, 'did:plc:actor', AUDIENCE_POST)
+  }
+
+  async function insertAudiencePost(
+    uri: string,
+    creator: string,
+    parent: string | null,
+  ) {
+    const rkey = uri.split('/').at(-1) as string
+    await db.db
+      .insertInto('space_record')
+      .values({
+        uri,
+        cid: `bafy${rkey}`,
+        spaceUri: AUDIENCE,
+        did: creator,
+        collection: 'app.bsky.feed.post',
+        rkey,
+        rev: '3kaudiencerev',
+        json: JSON.stringify({ text: AUDIENCE_WORDS }),
+        source: 'did:web:syncer.test',
+        indexedAt: now(),
+      })
+      .execute()
+    await db.db
+      .insertInto('space_post')
+      .values({
+        uri,
+        cid: `bafy${rkey}`,
+        spaceUri: AUDIENCE,
+        creator,
+        replyRoot: parent,
+        replyRootCid: parent && 'bafyroot',
+        replyParent: parent,
+        replyParentCid: parent && 'bafyroot',
+        quoteUri: null,
+        quoteCid: null,
+        invalidReplyRoot: false,
+        violatesThreadGate: false,
+        violatesEmbeddingRules: false,
+        hasThreadGate: false,
+        hasPostGate: false,
+        createdAt: now(),
+        indexedAt: now(),
+      })
+      .execute()
+  }
+
   // Author actor/profile + subject post rows (regular and community-only)
   // backing the notification fixtures, so hydration can produce enriched copy.
   async function insertCopyFixtures() {
@@ -1120,6 +1385,8 @@ describe('notification push bridge', () => {
     await expect(outboxRows()).resolves.toHaveLength(0)
   })
 })
+
+const now = () => new Date().toISOString()
 
 function notificationRow(
   overrides: Partial<NotificationRow> = {},

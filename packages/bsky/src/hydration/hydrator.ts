@@ -1918,9 +1918,12 @@ export class Hydrator {
       profileState,
       communityPostsMap,
     ] = await Promise.all([
-      this.feed.getPosts(postUris), // reason: mention, reply, quote
-      this.feed.getLikes(likeUris), // reason: like
-      this.feed.getReposts(repostUris), // reason: repost
+      // reason: mention, reply, quote
+      this.feed.getPosts(postUris, false, undefined, undefined, {
+        audience: ctx.audience,
+      }),
+      this.feed.getLikes(likeUris, false, ctx.audience), // reason: like
+      this.feed.getReposts(repostUris, false, ctx.audience), // reason: repost
       this.graph.getFollows(followUris), // reason: follow
       this.graph.getVerifications(verificationUris), // reason: verified
       this.label.getLabelsForSubjects(uris, ctx.labelers),
@@ -2142,9 +2145,15 @@ export class Hydrator {
       profileState,
       communityPosts,
     ] = await Promise.all([
-      this.feed.getPosts(notificationPostUris, ctx.includeTakedowns),
-      this.feed.getLikes(likeUris, ctx.includeTakedowns),
-      this.feed.getReposts([...repostUris], ctx.includeTakedowns),
+      this.feed.getPosts(
+        notificationPostUris,
+        ctx.includeTakedowns,
+        undefined,
+        undefined,
+        { audience: ctx.audience },
+      ),
+      this.feed.getLikes(likeUris, ctx.includeTakedowns, ctx.audience),
+      this.feed.getReposts([...repostUris], ctx.includeTakedowns, ctx.audience),
       this.graph.getFollows(followUris, ctx.includeTakedowns),
       this.label.getLabelsForSubjects(
         // Fetch labels for likes and follows here; profile and post hydration fetch their own labels.

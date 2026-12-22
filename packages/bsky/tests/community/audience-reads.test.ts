@@ -19,6 +19,12 @@ const GET_TIMELINE = 'app.bsky.feed.getTimeline'
 const GET_AUTHOR_FEED = 'app.bsky.feed.getAuthorFeed'
 const GET_LIKES = 'app.bsky.feed.getLikes'
 const GET_REPOSTED_BY = 'app.bsky.feed.getRepostedBy'
+const NOTIFS = 'app.bsky.notification.listNotifications'
+const GROUPED = 'app.bsky.notification.getGroupedNotifications'
+const UNREAD = 'app.bsky.notification.getUnreadCount'
+const OUR_NOTIFS = 'community.blacksky.notification.listNotifications'
+const OUR_GROUPED = 'community.blacksky.notification.getGroupedNotifications'
+const OUR_UNREAD = 'community.blacksky.notification.getUnreadCount'
 const BLOB = 'bafkreibjfgx2gprinfvicegelk5kosd6y2frmqpqzwqkg7usac74l3t2v4'
 
 const NAMES = [
@@ -1817,6 +1823,366 @@ describe('reading audience spaces', () => {
       ).toMatchObject({
         records: [{ limited: false }, { limited: true, likes: 0, replies: 0 }],
       })
+    })
+  })
+
+  describe('what someone is told of', () => {
+    const made: Ref[] = []
+    const sent: number[] = []
+    let via: Ref
+    let strayLike: Ref
+    let crossing: Ref
+    let unlisted: Ref
+    let setting: Ref
+    const kept = <T extends Ref>(ref: T) => {
+      made.push(ref)
+      return ref
+    }
+    const tell = async (
+      who: Name,
+      by: Name,
+      reason: string,
+      record: Ref,
+      subject?: string,
+    ) => {
+      const { id } = await network.bsky.db.db
+        .insertInto('notification')
+        .values({
+          did: did[who],
+          author: did[by],
+          recordUri: record.uri,
+          recordCid: record.cid,
+          reason: reason as never,
+          reasonSubject: subject ?? null,
+          sortAt: at(53 + sent.length / 10),
+        })
+        .returning('id')
+        .executeTakeFirstOrThrow()
+      sent.push(id)
+    }
+    const list = async (
+      who: Name,
+      optIn: string | null = '1',
+      nsid = NOTIFS,
+    ) => {
+      const res = await call(who, nsid, { limit: 100, ...opted(optIn) })
+      expect(res.status).toBe(200)
+      return res.body.notifications as Body[]
+    }
+    const heard = async (
+      who: Name,
+      optIn: string | null = '1',
+      nsid = NOTIFS,
+    ) => inSpaces((await list(who, optIn, nsid)).map((one) => one.uri)).sort()
+    const grouped = async (
+      who: Name,
+      optIn: string | null = '1',
+      nsid = GROUPED,
+    ) => {
+      const res = await call(who, nsid, { limit: 50, ...opted(optIn) })
+      expect(res.status).toBe(200)
+      return JSON.stringify(res.body)
+    }
+    const unread = async (who: Name, optIn: string | null, nsid = UNREAD) => {
+      const res = await call(who, nsid, opted(optIn))
+      expect(res.status).toBe(200)
+      return res.body.count as number
+    }
+    // How many more are unread for asking.
+    const counted = async (who: Name, nsid = UNREAD) =>
+      (await unread(who, '1', nsid)) - (await unread(who, null, nsid))
+    const forAlice = () => [p.b1.uri, bobLike.uri, bobRepost.uri].sort()
+
+    beforeAll(async () => {
+      via = kept(await engage('space_like', aliceSpace, 'gina', 52.2, p.a1))
+      const stray = kept(
+        await engage('space_repost', aliceSpace, 'bob', 52.4, p.g1),
+      )
+      strayLike = kept(
+        await engage('space_like', aliceSpace, 'eve', 52.6, p.g1),
+      )
+      crossing = {
+        uri: `at://${did.bob}/${LIKE}/${TID.nextStr()}`,
+        cid: bobLike.cid,
+      }
+      await tell('alice', 'bob', 'reply', p.b1, p.a1.uri)
+      await tell('alice', 'bob', 'like', bobLike, p.a1.uri)
+      await tell('alice', 'bob', 'repost', bobRepost, p.a1.uri)
+      await tell('alice', 'bob', 'like', crossing, p.a1.uri)
+      await tell('bob', 'eve', 'reply', p.e1, p.b1.uri)
+      await tell('bob', 'gina', 'like-via-repost', via, bobRepost.uri)
+      await tell('bob', 'eve', 'like-via-repost', strayLike, stray.uri)
+      await tell('hal', 'alice', 'quote', p.quote, pub.hal.uri)
+      await tell('hal', 'alice', 'mention', p.quote)
+      await tell('carol', 'alice', 'mention', p.a1)
+      await tell('dan', 'alice', 'mention', p.a1)
+      // What an indexer stored of a post it did not take as one.
+      unlisted = kept(
+        await putRecord(aliceSpace, 'bob', POST, {
+          text: 'bob outside any thread',
+          createdAt: at(52.8),
+        }),
+      )
+      setting = kept(await putRecord(aliceSpace, 'bob', `${TYPE}.apps`, {}))
+      await tell('alice', 'bob', 'mention', unlisted)
+      await tell('alice', 'bob', 'mention', setting)
+    })
+
+    afterAll(async () => {
+      const db = network.bsky.db.db
+      await db.deleteFrom('notification').where('id', 'in', sent).execute()
+      const uris = made.map((ref) => ref.uri)
+      for (const table of ['space_like', 'space_repost', 'space_record']) {
+        await db
+          .deleteFrom(table as 'space_record')
+          .where('uri', 'in', uris)
+          .execute()
+      }
+    })
+
+    it('is what was written under their post and done with it.', async () => {
+      for (const nsid of [NOTIFS, OUR_NOTIFS]) {
+        expect(await heard('alice', '1', nsid)).toEqual(forAlice())
+      }
+      const told = await list('alice')
+      expect(told.find((one) => one.uri === p.b1.uri)).toMatchObject({
+        reason: 'reply',
+        reasonSubject: p.a1.uri,
+        author: { did: did.bob },
+        record: { text: p.b1.text },
+      })
+      expect(told.find((one) => one.uri === bobLike.uri)).toMatchObject({
+        reason: 'like',
+        author: { did: did.bob },
+        record: { subject: { uri: p.a1.uri } },
+      })
+    })
+
+    it('is found when asked for by its reason.', async () => {
+      const asked = async (who: Name, optIn: string | null) => {
+        const res = await call(who, NOTIFS, {
+          limit: 100,
+          reasons: ['reply'],
+          ...opted(optIn),
+        })
+        expect(res.status).toBe(200)
+        return inSpaces(
+          (res.body.notifications as Body[]).map((one) => one.uri),
+        )
+      }
+      expect(await asked('alice', '1')).toEqual([p.b1.uri])
+      expect(await asked('alice', null)).toEqual([])
+      expect(await asked('bob', '1')).toEqual([p.e1.uri])
+      expect(await asked('carol', '1')).toEqual([])
+    })
+
+    it('names the one who wrote it, not the one whose space it is.', async () => {
+      const told = await list('bob')
+      expect(told.find((one) => one.uri === p.e1.uri)?.author.did).toBe(did.eve)
+    })
+
+    it('reaches someone whose public post it quotes.', async () => {
+      for (const nsid of [NOTIFS, OUR_NOTIFS]) {
+        expect(await heard('hal', '1', nsid)).toEqual([p.quote.uri])
+      }
+      expect(
+        (await list('hal')).find((one) => one.uri === p.quote.uri),
+      ).toMatchObject({
+        reason: 'quote',
+        reasonSubject: pub.hal.uri,
+        author: { did: did.alice },
+        record: { text: p.quote.text },
+      })
+      expect(await counted('hal')).toBe(1)
+      for (const nsid of [GROUPED, OUR_GROUPED]) {
+        const body = await grouped('hal', '1', nsid)
+        expect(body).toContain(p.quote.uri)
+        expect(body).toContain(p.quote.text)
+      }
+    })
+
+    it('reaches them as a quote and as nothing else.', async () => {
+      const told = (await list('hal')).filter((one) => one.uri === p.quote.uri)
+      expect(told.map((one) => one.reason)).toEqual(['quote'])
+    })
+
+    it('is nothing of what they may not open.', async () => {
+      const { dataplane } = network.bsky.ctx
+      for (const who of ['carol', 'dan'] as const) {
+        for (const nsid of [NOTIFS, OUR_NOTIFS]) {
+          expect(await heard(who, '1', nsid)).toEqual([])
+        }
+        for (const nsid of [GROUPED, OUR_GROUPED]) {
+          expect(await grouped(who, '1', nsid)).not.toContain('at:space/')
+        }
+        for (const nsid of [UNREAD, OUR_UNREAD]) {
+          expect(await counted(who, nsid)).toBe(0)
+        }
+        const asked = {
+          actorDid: did[who],
+          limit: 100,
+          includeAudienceNotifications: true,
+        }
+        expect(
+          JSON.stringify([
+            await dataplane.getNotifications(asked),
+            await dataplane.getNotificationsV2(asked),
+          ]),
+        ).not.toContain('at:space/')
+      }
+    })
+
+    it('includes a like that came by a repost only when what was reposted may be opened.', async () => {
+      expect(await heard('bob')).toEqual([p.e1.uri, via.uri].sort())
+      expect(await heard('bob')).not.toContain(strayLike.uri)
+      expect(await counted('bob')).toBe(2)
+    })
+
+    it('never has what is public be about a post in a space.', async () => {
+      const { dataplane } = network.bsky.ctx
+      const stored = await network.bsky.db.db
+        .selectFrom('notification')
+        .select('id')
+        .where('recordUri', '=', crossing.uri)
+        .execute()
+      expect(stored).toHaveLength(1)
+      const asked = {
+        actorDid: did.alice,
+        limit: 100,
+        includeAudienceNotifications: true,
+      }
+      for (const found of [
+        await dataplane.getNotifications(asked),
+        await dataplane.getNotificationsV2(asked),
+      ]) {
+        const uris = found.notifications.map((one) => one.uri)
+        expect(uris).toContain(p.b1.uri)
+        expect(uris).not.toContain(crossing.uri)
+      }
+      expect((await list('alice')).map((one) => one.uri)).not.toContain(
+        crossing.uri,
+      )
+    })
+
+    it('is only of a post, a like or a repost that was taken as one.', async () => {
+      const { dataplane } = network.bsky.ctx
+      const asked = {
+        actorDid: did.alice,
+        limit: 100,
+        includeAudienceNotifications: true,
+      }
+      const found = [
+        ...(await dataplane.getNotifications(asked)).notifications,
+        ...(await dataplane.getNotificationsV2(asked)).notifications,
+      ].map((one) => one.uri)
+      expect(found).toContain(bobLike.uri)
+      expect(found).not.toContain(unlisted.uri)
+      expect(found).not.toContain(setting.uri)
+    })
+
+    it('leaves out what is taken down, and what is about it.', async () => {
+      await takedown(p.b1.uri, async () => {
+        expect(await heard('alice')).toEqual(
+          [bobLike.uri, bobRepost.uri].sort(),
+        )
+        expect(await counted('alice')).toBe(2)
+      })
+      await takedown(p.a1.uri, async () => {
+        expect(await heard('alice')).toEqual([])
+        expect(await heard('bob')).toEqual([p.e1.uri])
+        expect(await counted('alice')).toBe(0)
+      })
+      await takedown(aliceSpace, async () => {
+        for (const who of ['alice', 'bob', 'hal'] as const) {
+          expect(await heard(who)).toEqual([])
+          expect(await counted(who)).toBe(0)
+        }
+      })
+    })
+
+    it('counts toward what is unread.', async () => {
+      for (const nsid of [UNREAD, OUR_UNREAD]) {
+        expect(await counted('alice', nsid)).toBe(3)
+      }
+      const { dataplane } = network.bsky.ctx
+      const count = async (includeAudienceNotifications: boolean) =>
+        (
+          await dataplane.getUnreadNotificationCount({
+            actorDid: did.alice,
+            includeAudienceNotifications,
+          })
+        ).count
+      expect((await count(true)) - (await count(false))).toBe(3)
+    })
+
+    it('is grouped with the rest.', async () => {
+      for (const nsid of [GROUPED, OUR_GROUPED]) {
+        const body = await grouped('alice', '1', nsid)
+        expect(body).toContain(p.b1.uri)
+        expect(body).toContain(p.b1.text)
+        const kinds = (JSON.parse(body).groups as Body[]).map(
+          (group) => group.kind,
+        )
+        for (const type of ['#likeGroup', '#repostGroup']) {
+          expect(kinds).toContainEqual(
+            expect.objectContaining({
+              $type: expect.stringContaining(type),
+              post: p.a1.uri,
+              items: [expect.objectContaining({ actor: did.bob })],
+            }),
+          )
+        }
+        expect(body).not.toContain(crossing.uri)
+        expect(await grouped('alice', null, nsid)).not.toContain('at:space/')
+        expect(await grouped('alice', 'true', nsid)).not.toContain('at:space/')
+      }
+    })
+
+    it('is left out for whoever does not ask.', async () => {
+      const { dataplane } = network.bsky.ctx
+      const outside = (told: Body[]) =>
+        told.map((one) => one.uri).filter((uri) => !uri.includes('at:space/'))
+      for (const nsid of [NOTIFS, OUR_NOTIFS]) {
+        const unasked = await list('alice', null, nsid)
+        expect(unasked.length).toBeGreaterThan(0)
+        expect(inSpaces(unasked.map((one) => one.uri))).toEqual([])
+        expect(outside(await list('alice', '1', nsid))).toEqual(
+          unasked.map((one) => one.uri),
+        )
+        expect(await heard('alice', 'true', nsid)).toEqual([])
+      }
+      const asked = { actorDid: did.alice, limit: 100 }
+      expect(
+        JSON.stringify([
+          await dataplane.getNotifications(asked),
+          await dataplane.getNotificationsV2(asked),
+        ]),
+      ).not.toContain('at:space/')
+    })
+
+    it('is left out for the operator password and while audiences are off.', async () => {
+      actingAs = true
+      try {
+        expect(await heard('alice')).toEqual([])
+        expect(await grouped('alice')).not.toContain('at:space/')
+        expect(await counted('alice')).toBe(0)
+      } finally {
+        actingAs = false
+      }
+      delete process.env.BSKY_AUDIENCE_ENABLED
+      try {
+        for (const nsid of [NOTIFS, OUR_NOTIFS]) {
+          expect(await heard('alice', '1', nsid)).toEqual([])
+        }
+        for (const nsid of [GROUPED, OUR_GROUPED]) {
+          expect(await grouped('alice', '1', nsid)).not.toContain('at:space/')
+        }
+        for (const nsid of [UNREAD, OUR_UNREAD]) {
+          expect(await counted('alice', nsid)).toBe(0)
+        }
+      } finally {
+        process.env.BSKY_AUDIENCE_ENABLED = 'true'
+      }
     })
   })
 

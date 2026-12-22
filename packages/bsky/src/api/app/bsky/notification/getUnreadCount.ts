@@ -9,6 +9,7 @@ import {
   createPipeline,
   noRules,
 } from '../../../../pipeline.js'
+import { wantsAudiences } from '../../../community/blacksky/audience/util.js'
 import { canViewSpace } from '../../../community/blacksky/tenant-gate.js'
 
 export type NotificationCountMode = 'public-only' | 'authorized-union'
@@ -16,10 +17,10 @@ export type NotificationCountMode = 'public-only' | 'authorized-union'
 export default function (server: Server, ctx: AppContext) {
   server.add(app.bsky.notification.getUnreadCount, {
     auth: ctx.authVerifier.standard,
-    handler: async ({ auth, params }) => {
+    handler: async ({ auth, params, req }) => {
       const viewer = auth.credentials.iss
       const result = await runNotificationCount(
-        { ...params, viewer },
+        { ...params, viewer, audiences: wantsAudiences(req, viewer) },
         ctx,
         'public-only',
       )
@@ -75,6 +76,7 @@ const skeleton = async (
   const res = await ctx.hydrator.dataplane.getUnreadNotificationCount({
     actorDid: params.viewer,
     allowedSpaceUris,
+    includeAudienceNotifications: !!params.audiences,
   })
   return {
     count: res.count,
@@ -99,6 +101,8 @@ type Context = AppContext
 type Params = app.bsky.notification.getUnreadCount.$Params & {
   viewer: DidString
   mode: NotificationCountMode
+  /** Also what the viewer may be told of in audience spaces. */
+  audiences?: boolean
 }
 
 type SkeletonState = {

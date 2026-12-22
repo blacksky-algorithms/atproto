@@ -975,6 +975,8 @@ message GetNotificationsRequest {
   string cursor = 3;
   reserved 4; // was "priority", deprecated
   bool include_space_notifications = 5;
+  // Also what `actor_did` may be told of in audience spaces.
+  bool include_audience_notifications = 6;
 }
 
 message GetNotificationsResponse {
@@ -997,6 +999,7 @@ message GetNotificationsV2Request {
   string cursor = 3;
   NotificationFeed feed = 4;
   bool include_space_notifications = 5;
+  bool include_audience_notifications = 6;
 }
 
 message GetNotificationsV2Response {
@@ -1031,6 +1034,7 @@ message GetUnreadNotificationCountRequest {
   string actor_did = 1;
   reserved 2; // was "priority", deprecated
   repeated string allowed_space_uris = 3;
+  bool include_audience_notifications = 4;
 }
 
 message GetUnreadNotificationCountResponse {

@@ -3,6 +3,7 @@ import type { AppContext } from '../../../../context.js'
 import { app, community } from '../../../../lexicons/index.js'
 import { runGroupedNotificationList } from '../../../app/bsky/notification/getGroupedNotifications.js'
 import { resHeaders } from '../../../util.js'
+import { wantsAudiences } from '../audience/util.js'
 import { isCommunityUri } from '../membership-guard.js'
 import { spaceOfRecordUri } from '../space-uri.js'
 import { buildCommunityPostView } from '../views/communityPostView.js'
@@ -60,6 +61,8 @@ export default function (server: Server, ctx: AppContext) {
         labelers,
         viewer,
         features,
+        audiences: wantsAudiences(req, viewer),
+        audienceQuotes: true,
       })
       const result = await runGroupedNotificationList(
         { ...params, hydrateCtx },

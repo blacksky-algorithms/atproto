@@ -13,6 +13,7 @@ import {
 } from '../../courier.js'
 import type { app } from '../../lexicons/index.js'
 import { Namespaces } from '../../stash.js'
+import { mayBeTold } from './audience-access.js'
 import type { Database } from './db/index.js'
 import {
   GENERIC_PUSH_COPY,
@@ -51,6 +52,10 @@ const DEFAULT_ENABLED_REASONS = new Set([
 // Keep the two definitions in sync.
 const communityPostsEnabled = (): boolean =>
   process.env.COMMUNITY_POSTS_ENABLED !== 'false'
+
+// Kept here for the same reason, in step with audienceEnabled in the api layer.
+const audienceEnabled = (): boolean =>
+  process.env.BSKY_AUDIENCE_ENABLED === 'true'
 
 export type NotificationPushBridgeConfig = {
   enabled: boolean
@@ -497,7 +502,18 @@ export class NotificationPushBridge {
         .select(['uri', 'replyRoot'])
         .where('uri', 'in', subjectPostUris)
         .execute()
-      for (const post of subjectPosts) {
+      const inSpaces = subjectPostUris.filter((uri) =>
+        uri.startsWith('at:space/'),
+      )
+      const spacePosts =
+        inSpaces.length > 0
+          ? await this.db.db
+              .selectFrom('space_post')
+              .select(['uri', 'replyRoot'])
+              .where('uri', 'in', inSpaces)
+              .execute()
+          : []
+      for (const post of [...subjectPosts, ...spacePosts]) {
         rootBySubject.set(post.uri, post.replyRoot ?? post.uri)
       }
     }
@@ -559,6 +575,7 @@ export class NotificationPushBridge {
     const takenDownActorDids = new Set(takenDownActors.map((a) => a.did))
     const takenDownRecordUris = new Set(takenDownRecords.map((r) => r.uri))
     const ineligibleStubRows = await this.findRowsWithIneligibleStub(rows)
+    const untoldRows = await this.findRowsNotToBeTold(rows)
     for (const row of rows) {
       const pair = `${row.did}:${row.author}`
       const subjectRoot = subjectRootFor(row)
@@ -567,6 +584,7 @@ export class NotificationPushBridge {
         takenDownRecordUris.has(row.recordUri) ||
         (row.reasonSubject && takenDownRecordUris.has(row.reasonSubject)) ||
         ineligibleStubRows.has(row) ||
+        untoldRows.has(row) ||
         blockPairs.has(pair) ||
         mutePairs.has(pair) ||
         (subjectRoot && threadMutePairs.has(`${row.did}:${subjectRoot}`)) ||
@@ -577,6 +595,30 @@ export class NotificationPushBridge {
       }
     }
     return suppressed
+  }
+
+  // What touches an audience space is announced only to one who may open it
+  // now: that can change between a row's arrival and each time it is sent.
+  private async findRowsNotToBeTold(
+    rows: NotificationRow[],
+  ): Promise<Set<NotificationRow>> {
+    const inSpaces = rows.filter((row) =>
+      [row.recordUri, row.reasonSubject].some((uri) =>
+        uri?.startsWith('at:space/'),
+      ),
+    )
+    const untold = new Set(inSpaces)
+    if (inSpaces.length === 0 || !audienceEnabled()) return untold
+    const values = inSpaces.map(
+      (row, i) =>
+        sql`(${i}::int, ${row.did}::varchar, ${row.recordUri}::varchar, ${row.reasonSubject}::varchar, ${row.reason}::varchar)`,
+    )
+    const told = await sql<{ i: number }>`
+      select v.i from (values ${sql.join(values)}) as v(i, did, record, subject, reason)
+      where ${mayBeTold(sql`v.record`, sql`v.subject`, sql`v.did`, sql`v.reason`)}
+    `.execute(this.db.db)
+    for (const { i } of told.rows) untold.delete(inSpaces[i])
+    return untold
   }
 
   // A legacy community stub is deleted or moderated in `community_post`, not
