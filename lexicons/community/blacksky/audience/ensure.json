@@ -4,7 +4,7 @@
   "defs": {
     "main": {
       "type": "procedure",
-      "description": "Register the caller's audience space as their current one. Safe to repeat.",
+      "description": "Register the caller's audience space as their current one. Safe to repeat. Requires auth.",
       "input": {
         "encoding": "application/json",
         "schema": {

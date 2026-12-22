@@ -4,7 +4,7 @@
   "defs": {
     "main": {
       "type": "query",
-      "description": "Get an account's current audience space, if the caller may read it.",
+      "description": "Get an account's current audience space, if the caller may read it. Requires auth.",
       "parameters": {
         "type": "params",
         "required": ["actor"],

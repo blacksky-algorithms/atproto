@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { TID } from '@atproto/common'
 import { type SeedClient, TestNetwork } from '@atproto/dev-env'
 import type { DidString, HandleString } from '@atproto/syntax'
-import { MAX_COUNTED_FOLLOWS } from '../../src/data-plane/server/routes/audience.js'
+import { countWithin } from '../../src/data-plane/server/routes/audience.js'
 
 const TYPE = 'community.blacksky.audience'
 const CHECK_ACCESS = 'com.atproto.managedspace.checkAccess'
@@ -858,42 +858,17 @@ describe('audience spaces', () => {
       expect(await mutuals('carol')).toEqual({ mutuals: [], count: 0 })
     })
 
-    it('leaves the count out for a caller who follows too many to count.', async () => {
-      const db = network.bsky.db.db
-      const now = new Date().toISOString()
-      const follow = (n: number) => ({
-        uri: `at://${did.carol}/app.bsky.graph.follow/many${n}`,
-        cid: 'cid',
-        creator: did.carol,
-        subjectDid: `did:example:many${n}`,
-        createdAt: now,
-        indexedAt: now,
-      })
-      const { held } = await db
-        .selectFrom('follow')
-        .where('creator', '=', did.carol)
-        .select(sql<number>`count(*)::int`.as('held'))
-        .executeTakeFirstOrThrow()
-      const fill = MAX_COUNTED_FOLLOWS - held
-      try {
-        for (let from = 0; from < fill; from += 1000) {
-          const size = Math.min(1000, fill - from)
-          await db
-            .insertInto('follow')
-            .values(Array.from({ length: size }, (_, i) => follow(from + i)))
-            .execute()
-        }
-        expect(await mutuals('carol')).toEqual({ mutuals: [], count: 0 })
-        await db.insertInto('follow').values(follow(fill)).execute()
-        expect(await mutuals('carol')).toEqual({ mutuals: [] })
-      } finally {
-        await db
-          .deleteFrom('follow')
-          .where('creator', '=', did.carol)
-          .where('subjectDid', 'like', 'did:example:many%')
-          .execute()
-      }
-      expect(await mutuals('carol')).toEqual({ mutuals: [], count: 0 })
+    it('leaves the count out when counting takes too long.', async () => {
+      const db = network.bsky.db as unknown as Parameters<typeof countWithin>[0]
+      const slow = (txn: typeof db) =>
+        sql`select pg_sleep(5)`.execute(txn.db).then(() => 1)
+      expect(await countWithin(db, 50, slow)).toBeUndefined()
+      expect(await countWithin(db, 5000, async () => 3)).toBe(3)
+      await expect(
+        countWithin(db, 5000, (txn) =>
+          sql`select 1 / 0`.execute(txn.db).then(() => 1),
+        ),
+      ).rejects.toMatchObject({ code: '22012' })
     })
 
     it('says of each that the caller follows them.', async () => {

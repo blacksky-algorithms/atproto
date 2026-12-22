@@ -1818,7 +1818,7 @@
     },
     "community.blacksky.audience.apps": {
       "uri": "file://../../lexicons/community/blacksky/audience/apps.json",
-      "cid": "bafyreifzt7kbuovyrvjjtmjjopca2byc4yyl5kocmfywx3hlzjyp342mfq"
+      "cid": "bafyreianjcnrltrwuxwarqzhxvlqmplwzmf2d6p2d7izp35nqwd5xz2xdy"
     },
     "community.blacksky.audience.defs": {
       "uri": "file://../../lexicons/community/blacksky/audience/defs.json",
@@ -1826,19 +1826,19 @@
     },
     "community.blacksky.audience.detachQuote": {
       "uri": "file://../../lexicons/community/blacksky/audience/detachQuote.json",
-      "cid": "bafyreibfbpaosdn52ovktgekn2fqzl7usngml3si7ikmqtt42siq5n5ak4"
+      "cid": "bafyreiachnw7ocex7iarezuab6twglbluwotyw4smkdnpcxio3klwtqi2e"
     },
     "community.blacksky.audience.ensure": {
       "uri": "file://../../lexicons/community/blacksky/audience/ensure.json",
-      "cid": "bafyreihct7h3ux3kibleyaaghcd6r6xevfrdzmhpb2b4ckfr3fhvctcsva"
+      "cid": "bafyreifndg2l2sbca6xvbzv3jzftaip54bpzgkm36bggbbar3c7jv7it4u"
     },
     "community.blacksky.audience.getMutuals": {
       "uri": "file://../../lexicons/community/blacksky/audience/getMutuals.json",
-      "cid": "bafyreiesxzayb3knx56qa4xu2y5pvnqshyb2h3ua7e4nfrmuviin3xl7j4"
+      "cid": "bafyreiegmaa526tz3hmlyuim5rampxbjb3mgejxtyfj6qhbwvzldchn3cu"
     },
     "community.blacksky.audience.getSpace": {
       "uri": "file://../../lexicons/community/blacksky/audience/getSpace.json",
-      "cid": "bafyreicxj5m7etce4edqzg2gtsel5z33q3rkcxvrsaepafs6uxipwhugey"
+      "cid": "bafyreie7xbrtsvclqzk2yg7idpxsvwf2pnlfhu32bjzuf5umdr4cgr67jq"
     },
     "community.blacksky.audience.listSpaces": {
       "uri": "file://../../lexicons/community/blacksky/audience/listSpaces.json",
