@@ -415,12 +415,18 @@ export class AuthVerifier {
       (creds.credentials.type === 'standard' &&
         this.isModService(creds.credentials.iss))
 
+    // A session of the moderation account names the account, not this key.
+    const isModLabeler =
+      creds.credentials.type !== 'role' &&
+      creds.credentials.iss === `${this.modServiceDid}#atproto_labeler`
+
     return {
       viewer,
       includeTakedowns: includeTakedownsAnd3pBlocks,
       include3pBlocks: includeTakedownsAnd3pBlocks,
       canPerformTakedown,
       isModService,
+      isModLabeler,
       skipViewerBlocks: isModService && viewer !== null,
     }
   }
@@ -444,6 +450,22 @@ const bearerTokenFromReq = (req: express.Request) => {
   const header = req.headers.authorization || ''
   if (!header.startsWith(BEARER)) return null
   return header.slice(BEARER.length).trim()
+}
+
+/** Whether a request is signed by its caller's own key, not by a session. */
+export const hasServiceToken = (req: {
+  headers: { authorization?: string }
+}): boolean => {
+  const header = req.headers.authorization ?? ''
+  if (!header.startsWith(BEARER)) return false
+  try {
+    const { typ } = jose.decodeProtectedHeader(
+      header.slice(BEARER.length).trim(),
+    )
+    return typ !== 'at+jwt'
+  } catch {
+    return false
+  }
 }
 
 export const parseBasicAuth = (

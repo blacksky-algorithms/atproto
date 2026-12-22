@@ -24,6 +24,10 @@ import { TimeCidKeyset } from '../db/pagination.js'
 const POST = app.bsky.feed.post.$type
 const MAX_THREAD_DESCENDANTS = 200
 
+// A space its owner replaced stays open to the moderation service.
+const currentSpace = (moderator: boolean) =>
+  moderator ? sql`true` : sql`s.active`
+
 type RecordRow = {
   uri: string
   cid: string
@@ -109,7 +113,7 @@ class SortAtUriKeyset extends TimeCidKeyset<{ sortAt: string; uri: string }> {
 
 export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
   async getAudienceRecords(req) {
-    const { uris, viewerDid, includeQuoting } = req
+    const { uris, viewerDid, includeQuoting, moderator } = req
     if (!viewerDid || !uris.length) return { records: uris.map(missing) }
     const viewer = boundDid(viewerDid)
     const owner = sql`s.did`
@@ -127,13 +131,15 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
     const mine = (row: string) =>
       sql`${sql.ref(`${row}.spaceUri`)} = r."spaceUri"
         and not ${takenDown(sql.ref(`${row}.uri`))}`
+    const open = sql`not ${takenDown(sql`r.uri`, sql`s.uri`)}
+      and ${includeQuoting ? sql`(${asMutual} or ${asQuoted})` : asMutual}`
     const res = await sql<RecordRow>`
       select r.uri, r.cid, r.json, r."indexedAt", p."replyParent",
         p."violatesThreadGate", p."violatesEmbeddingRules",
         exists (
           select 1 from detached_quote dq where dq."postUri" = r.uri
         ) as detached,
-        not ${asMutual} as limited,
+        ${moderator ? sql`false` : sql`not ${asMutual}`} as limited,
         (select count(*) from space_like cl
           where cl.subject = r.uri and ${counted('cl')})::int as likes,
         (select count(*) from space_repost cr
@@ -147,13 +153,12 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
           where vr.subject = r.uri and vr.creator = ${viewer}
             and ${mine('vr')}) as "viewerRepost"
       from space_record r
-      join audience_space s on s.uri = r."spaceUri" and s.active
+      join audience_space s on s.uri = r."spaceUri" and ${currentSpace(moderator)}
       left join space_post p on p.uri = r.uri
       where r.uri in (${sql.join(uris)})
         and r.collection in (${sql.join(READABLE)})
         and (r.collection <> ${POST} or p.uri is not null)
-        and not ${takenDown(sql`r.uri`, sql`s.uri`)}
-        and ${includeQuoting ? sql`(${asMutual} or ${asQuoted})` : asMutual}
+        and ${moderator ? sql`true` : open}
     `.execute(db.db)
     const byUri = keyBy(res.rows, 'uri')
     return {
@@ -189,27 +194,29 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
   },
 
   async getAudienceBlob(req) {
-    const { recordUri, cid } = req
+    const { recordUri, cid, moderator } = req
     if (!recordUri || !cid) return { servable: false }
+    const servable = sql`not ${takenDown(sql`r.uri`, sql`s.uri`)}
+      and ${mayAccess(sql`s.did`, sql`r.did`)}
+      and not exists (
+        select 1 from blob_takedown bt where bt.did = r.did and bt.cid = ${cid})`
     const res = await sql<{ spaceUri: string; did: string }>`
       select r."spaceUri", r.did from space_record r
-      join audience_space s on s.uri = r."spaceUri" and s.active
+      join audience_space s on s.uri = r."spaceUri" and ${currentSpace(moderator)}
+      join space_post bp on bp.uri = r.uri
       where r.uri = ${recordUri}
         and jsonb_path_exists(
           r.json::jsonb,
           '$.** ? (@."$link" == $cid)',
           jsonb_build_object('cid', ${cid}::text))
-        and not ${takenDown(sql`r.uri`, sql`s.uri`)}
-        and ${mayAccess(sql`s.did`, sql`r.did`)}
-        and not exists (
-          select 1 from blob_takedown bt where bt.did = r.did and bt.cid = ${cid})
+        and ${moderator ? sql`true` : servable}
     `.execute(db.db)
     const found = res.rows.at(0)
     return { servable: !!found, spaceUri: found?.spaceUri, did: found?.did }
   },
 
   async getAudienceThread(req) {
-    const { postUri, viewerDid, above, below } = req
+    const { postUri, viewerDid, above, below, moderator } = req
     if (!viewerDid) return { uris: [] }
     const viewer = boundDid(viewerDid)
     const asMutual = maySee(sql`s.did`, sql`p.creator`, viewer)
@@ -219,6 +226,8 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
       viewer,
       sql`p."quoteUri"`,
     )
+    const opened = sql`not ${takenDown(sql`p.uri`, sql`s.uri`)}
+      and (${asMutual} or ${asQuoted})`
     const anchor = await sql<{
       spaceUri: string
       owner: string
@@ -226,17 +235,18 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
     }>`
       select p."spaceUri", s.did as owner, not ${asMutual} as limited
       from space_post p
-      join audience_space s on s.uri = p."spaceUri" and s.active
+      join audience_space s on s.uri = p."spaceUri" and ${currentSpace(moderator)}
       where p.uri = ${postUri}
-        and not ${takenDown(sql`p.uri`, sql`s.uri`)}
-        and (${asMutual} or ${asQuoted})
+        and ${moderator ? sql`true` : opened}
     `.execute(db.db)
     const found = anchor.rows.at(0)
     if (!found) return { uris: [] }
     // Not even what they once wrote there themselves comes with it.
-    if (found.limited) return { uris: [postUri] }
+    if (found.limited && !moderator) return { uris: [postUri] }
     const owner = boundDid(found.owner)
-    const shown = sql`p."spaceUri" = ${found.spaceUri}
+    const shown = moderator
+      ? sql`p."spaceUri" = ${found.spaceUri}`
+      : sql`p."spaceUri" = ${found.spaceUri}
       and not ${takenDown(sql`p.uri`)}
       and ${maySee(owner, sql`p.creator`, viewer)}`
     const [ancestors, descendants] = await Promise.all([

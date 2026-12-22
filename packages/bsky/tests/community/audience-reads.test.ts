@@ -2735,6 +2735,175 @@ describe('reading audience spaces', () => {
     })
   })
 
+  describe('what the moderation service opens', () => {
+    type Sent = Record<string, string>
+    const asked = async (
+      nsid: string,
+      params: Record<string, string | string[]>,
+      headers?: Sent,
+    ) => {
+      const url = new URL(`/xrpc/${nsid}`, network.bsky.url)
+      for (const [name, value] of Object.entries(params)) {
+        for (const one of [value].flat()) url.searchParams.append(name, one)
+      }
+      const sent =
+        headers ?? (await network.ozone.ctx.appviewAuth(nsid)).headers
+      const res = await fetch(url, { headers: sent })
+      return { status: res.status, body: (await res.json()) as Body }
+    }
+    const opened = async (uris: string[], headers?: Sent) => {
+      const res = await asked(GET_POSTS, { uris }, headers)
+      expect(res.status).toBe(200)
+      return (res.body.posts as Body[]).map((one) => one.uri)
+    }
+
+    it('is a post by its address, without asking as a reader would.', async () => {
+      const res = await asked(GET_POSTS, { uris: [p.a1.uri, p.b1.uri] })
+      expect(res.status).toBe(200)
+      expect(res.body.posts).toMatchObject([
+        {
+          uri: p.a1.uri,
+          author: { did: did.alice },
+          record: { text: p.a1.text },
+        },
+        {
+          uri: p.b1.uri,
+          author: { did: did.bob },
+          record: { text: p.b1.text },
+        },
+      ])
+      expect(res.body.posts[0].viewer?.limitedView).toBeUndefined()
+      expect(res.body.posts[1].record.reply.parent.uri).toBe(p.a1.uri)
+    })
+
+    it('is what is taken down, in a space taken down, by a writer taken down.', async () => {
+      for (const uri of [p.a5.uri, aliceSpace]) {
+        await takedown(uri, async () => {
+          expect(await getPosts('bob', [p.a5.uri])).toEqual([])
+          expect(await opened([p.a5.uri])).toEqual([p.a5.uri])
+        })
+      }
+      await setActor('bob', { takedownRef: 'TEST' })
+      try {
+        expect(await getPosts('alice', [p.b1.uri])).toEqual([])
+        expect(await opened([p.b1.uri])).toEqual([p.b1.uri])
+      } finally {
+        await setActor('bob', { takedownRef: null })
+      }
+    })
+
+    it('is its thread, with a reply that is taken down.', async () => {
+      await takedown(p.b1.uri, async () => {
+        const res = await asked(GET_THREAD, { uri: p.a1.uri })
+        expect(res.status).toBe(200)
+        expect(res.body.thread.post.uri).toBe(p.a1.uri)
+        expect(
+          (res.body.thread.replies as Body[]).map((reply) => reply.post.uri),
+        ).toEqual(expect.arrayContaining([p.b1.uri, p.f1.uri]))
+        const under = await asked(GET_THREAD, { uri: p.b1.uri })
+        expect(under.body.thread.post.uri).toBe(p.b1.uri)
+        expect(under.body.thread.parent.post.uri).toBe(p.a1.uri)
+      })
+    })
+
+    it('is a public post that is taken down, as in a thread.', async () => {
+      const db = network.bsky.db.db
+      const mark = (takedownRef: string | null) =>
+        db
+          .updateTable('record')
+          .set({ takedownRef })
+          .where('uri', '=', pub.hal.uri)
+          .execute()
+      await mark('TEST')
+      try {
+        expect(await getPosts('alice', [pub.hal.uri])).toEqual([])
+        expect(await opened([pub.hal.uri])).toEqual([pub.hal.uri])
+      } finally {
+        await mark(null)
+      }
+    })
+
+    it('is a post whose author blocks the moderation account.', async () => {
+      const db = network.bsky.db.db
+      const block = {
+        uri: `at://${did.alice}/app.bsky.graph.block/${TID.nextStr()}`,
+        cid: p.a1.cid,
+        creator: did.alice,
+        subjectDid: network.bsky.ctx.cfg.modServiceDid,
+        createdAt: at(59),
+        indexedAt: at(59),
+        takedownRef: null,
+      }
+      await db.insertInto('actor_block').values(block).execute()
+      try {
+        expect(await opened([p.a1.uri])).toEqual([p.a1.uri])
+        const res = await asked(GET_THREAD, { uri: p.a1.uri })
+        expect(res.body.thread.post?.uri).toBe(p.a1.uri)
+      } finally {
+        await db
+          .deleteFrom('actor_block')
+          .where('uri', '=', block.uri)
+          .execute()
+      }
+    })
+
+    it('is a post in a space its owner replaced.', async () => {
+      const setActive = (active: boolean) =>
+        network.bsky.db.db
+          .updateTable('audience_space')
+          .set({ active })
+          .where('uri', '=', ginaSpace)
+          .execute()
+      await setActive(false)
+      try {
+        expect(await getPosts('gina', [p.g1.uri])).toEqual([])
+        expect(await opened([p.g1.uri])).toEqual([p.g1.uri])
+      } finally {
+        await setActive(true)
+      }
+    })
+
+    it('is no feed and no list.', async () => {
+      const feed = await asked(GET_AUTHOR_FEED, {
+        actor: did.alice,
+        audiences: '1',
+      })
+      expect(feed.status).toBe(200)
+      expect(JSON.stringify(feed.body)).not.toContain('at:space/')
+      const likes = await asked(GET_LIKES, { uri: p.a1.uri, audiences: '1' })
+      expect(likes.body.likes).toEqual([])
+      const other = await asked('app.bsky.unspecced.getPostThreadV2', {
+        anchor: p.a1.uri,
+        audiences: '1',
+      })
+      expect(JSON.stringify(other.body)).not.toContain(p.a1.text)
+    })
+
+    it('is opened for no one else, and not by a password in its name.', async () => {
+      const carol = await network.serviceHeaders(did.carol, GET_POSTS)
+      expect(await opened([p.a1.uri], carol)).toEqual([])
+      const named = {
+        ...network.bsky.adminAuthHeaders(),
+        'appview-as-did': network.bsky.ctx.cfg.modServiceDid,
+      }
+      expect(await opened([p.a1.uri], named)).toEqual([])
+      const thread = await asked(GET_THREAD, { uri: p.a1.uri }, named)
+      expect(thread).toMatchObject({ status: 400, body: { error: 'NotFound' } })
+    })
+
+    it('is nothing while audiences are switched off.', async () => {
+      delete process.env.BSKY_AUDIENCE_ENABLED
+      try {
+        expect(await opened([p.a1.uri])).toEqual([])
+        const thread = await asked(GET_THREAD, { uri: p.a1.uri })
+        expect(thread.status).toBe(400)
+      } finally {
+        process.env.BSKY_AUDIENCE_ENABLED = 'true'
+      }
+      expect(await opened([p.a1.uri])).toEqual([p.a1.uri])
+    })
+  })
+
   describe('a former mutual', () => {
     beforeAll(async () => {
       await sc.unfollow(did.frank, did.alice)

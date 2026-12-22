@@ -2415,6 +2415,8 @@ message GetAudienceRecordsRequest {
   string viewer_did = 2;
   // Also a post that quotes a post of the viewer, as a limited view.
   bool include_quoting = 3;
+  // Whatever is held, whoever may see it and whether or not it is taken down.
+  bool moderator = 4;
 }
 
 // A record `viewer_did` may see. One that is missing, or that they may not
@@ -2454,6 +2456,7 @@ message GetAudienceEngagementResponse {
 message GetAudienceBlobRequest {
   string record_uri = 1;
   string cid = 2;
+  bool moderator = 3;
 }
 
 message GetAudienceBlobResponse {
@@ -2467,6 +2470,7 @@ message GetAudienceThreadRequest {
   string viewer_did = 2;
   int32 above = 3;
   int32 below = 4;
+  bool moderator = 5;
 }
 
 message CheckCommunityMembershipRequest {

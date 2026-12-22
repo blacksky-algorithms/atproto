@@ -25,11 +25,26 @@ const HELD_MS = 15 * MINUTE
 const log = subsystemLogger('bsky:audience-media')
 
 type Media = NonNullable<ReturnType<typeof audienceMedia>>
-type Link = { preset: ImagePreset; exp: number; cid: string; uri: string }
+type Link = {
+  preset: ImagePreset
+  exp: number
+  cid: string
+  uri: string
+  moderator: boolean
+}
 
-const sign = (secret: string, uri: string, cid: string, exp: number) =>
+// A link made for the moderation service is signed apart from the rest.
+const sign = (
+  secret: string,
+  uri: string,
+  cid: string,
+  exp: number,
+  moderator: boolean,
+) =>
   createHmac('sha256', secret)
-    .update(`audience-image\n${uri}\n${cid}\n${exp}`)
+    .update(
+      `audience-image${moderator ? '-moderator' : ''}\n${uri}\n${cid}\n${exp}`,
+    )
     .digest('base64url')
 
 const linkExpiry = (now: number) =>
@@ -42,11 +57,12 @@ export const audienceImageUrl = (
   recordUri: string,
   cid: string,
   now = Date.now(),
+  moderator = false,
 ): UriString | undefined => {
   const media = audienceMedia()
   if (!media || !base) return undefined
   const exp = linkExpiry(now)
-  const sig = sign(media.secret, recordUri, cid, exp)
+  const sig = sign(media.secret, recordUri, cid, exp, moderator)
   const path = [preset, exp, sig, cid, encodeURIComponent(recordUri)].join('/')
   const url = `${base.replace(/\/$/, '')}${PREFIX}${path}`
   return isUriString(url) ? url : undefined
@@ -93,12 +109,13 @@ const readLink = (url: string, secret: string, now: number): Link | null => {
   } catch {
     return null
   }
-  const expected = Buffer.from(sign(secret, uri, cid, exp))
   const given = Buffer.from(sig)
-  if (expected.length !== given.length || !timingSafeEqual(expected, given)) {
-    return null
-  }
-  return { preset: preset as ImagePreset, exp, cid, uri }
+  const moderator = [false, true].find((as) => {
+    const expected = Buffer.from(sign(secret, uri, cid, exp, as))
+    return expected.length === given.length && timingSafeEqual(expected, given)
+  })
+  if (moderator === undefined) return null
+  return { preset: preset as ImagePreset, exp, cid, uri, moderator }
 }
 
 // Images are let go when their time is up, whether or not anyone asks again.
@@ -255,8 +272,15 @@ export function createMiddleware(
       const { servable, spaceUri, did } = await ctx.dataplane.getAudienceBlob({
         recordUri: link.uri,
         cid: link.cid,
+        moderator: link.moderator,
       })
       if (!servable) throw createError(404, 'Not found')
+      if (link.moderator) {
+        log.info(
+          { uri: link.uri, cid: link.cid },
+          'moderation opened an image of an audience post',
+        )
+      }
 
       const etag = `"${link.cid}/${link.preset}"`
       const image =

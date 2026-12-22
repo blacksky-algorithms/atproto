@@ -17,6 +17,8 @@ export class AudienceReads {
     readonly viewer: string,
     /** Also opens, as a limited view, a post that quotes one of theirs. */
     private quoting: boolean,
+    /** Opens whatever is held, for the moderation service. */
+    readonly moderator = false,
   ) {}
 
   async load(uris: string[]): Promise<void> {
@@ -28,6 +30,7 @@ export class AudienceReads {
       uris: need,
       viewerDid: this.viewer,
       includeQuoting: this.quoting,
+      moderator: this.moderator,
     })
     need.forEach((uri, i) => {
       const found = res.records.at(i)
