@@ -4,7 +4,7 @@
   "defs": {
     "main": {
       "type": "procedure",
-      "description": "Leave an account's close friends, or undo that. While the caller has left, that account cannot make them a close friend. Requires auth.",
+      "description": "Leave an account's close friends, or allow that account to choose the caller again. While the caller has left, that account cannot make them a close friend. Requires auth.",
       "input": {
         "encoding": "application/json",
         "schema": {
@@ -16,7 +16,11 @@
               "format": "did",
               "description": "The account whose close friends the caller leaves."
             },
-            "left": { "type": "boolean", "default": true }
+            "left": {
+              "type": "boolean",
+              "default": true,
+              "description": "True to leave. False to allow being chosen again."
+            }
           }
         }
       },

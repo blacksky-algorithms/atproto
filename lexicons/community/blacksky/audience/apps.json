@@ -4,7 +4,7 @@
   "defs": {
     "main": {
       "type": "record",
-      "description": "Which apps may read the audience spaces of an account, as chosen by that account. Kept in an audience space it owns. Where several of its spaces hold one, the one with the latest createdAt applies to all of them.",
+      "description": "Which apps may read the audience spaces of an account, as chosen by that account. The record is kept in an audience space the account owns. When more than one of its spaces holds this record, the record with the latest createdAt applies to all of them.",
       "key": "literal:self",
       "record": {
         "type": "object",

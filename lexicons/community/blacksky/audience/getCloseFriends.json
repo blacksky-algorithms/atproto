@@ -4,7 +4,7 @@
   "defs": {
     "main": {
       "type": "query",
-      "description": "List the caller's mutuals that can be their close friends, newest follow first, and which of them are. Requires auth.",
+      "description": "List the caller's mutuals who can be chosen as close friends, newest follow first. Each entry says whether the account is a close friend. Requires auth.",
       "parameters": {
         "type": "params",
         "properties": {
@@ -52,7 +52,7 @@
         },
         "record": {
           "type": "string",
-          "description": "The caller's close friend record for the account, if there is one."
+          "description": "The URI of the caller's close friend record for the account, if there is one."
         }
       }
     }
