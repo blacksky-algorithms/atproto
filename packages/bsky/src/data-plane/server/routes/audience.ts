@@ -1,13 +1,11 @@
 import type { ServiceImpl } from '@connectrpc/connect'
 import { type RawBuilder, type Selectable, sql } from 'kysely'
-import {
-  LISTS,
-  MUTUALS,
-} from '../../../api/community/blacksky/audience/space.js'
+import { MUTUALS } from '../../../api/community/blacksky/audience/space.js'
 import type { Service } from '../../../proto/bsky_connect.js'
 import {
   blocks,
   boundDid,
+  choicesOf,
   isCloseFriend,
   mayAccess,
   sharedWith,
@@ -90,11 +88,26 @@ export const newestAppsRule = (rules: AppsRule[] | null): string => {
   return newest?.json ?? ''
 }
 
-// The entries of `did` in the lists it keeps now.
-const listed = (did: string) => sql`space_close_friend cf
-  join audience_space ls on ls.uri = cf."spaceUri" and ls.active is true
-    and ls.audience = ${sql.lit(LISTS)} and ls.did = cf.creator
-  where cf.creator = ${did}`
+// The follows of `did` that it may share with as mutuals, narrowed to those named like `query`.
+const mutualsOf = (db: Database, did: string, query?: string) => {
+  const mutuals = db.db
+    .selectFrom('follow')
+    .where('follow.creator', '=', did)
+    .where(
+      mayAccess(
+        sharedWith(MUTUALS, boundDid(did)),
+        sql.ref('follow.subjectDid'),
+      ),
+    )
+  if (!query) return mutuals
+  const pattern = containsPattern(query)
+  return mutuals.where(sql<boolean>`exists (
+    select 1 from actor qa
+    left join profile qp
+      on qp.uri = 'at://' || qa.did || '/app.bsky.actor.profile/self'
+    where qa.did = follow."subjectDid"
+      and (qa.handle ilike ${pattern} or qp."displayName" ilike ${pattern}))`)
+}
 
 const hasLeft = (ownerDid: string, did: RawBuilder<unknown>) =>
   sql<boolean>`exists (
@@ -345,31 +358,11 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
   async getAudienceMutuals(req) {
     const { did, limit, cursor, query } = req
     const { ref } = db.db.dynamic
-    const mutuals = (on: Database = db) =>
-      on.db
-        .selectFrom('follow')
-        .where('follow.creator', '=', did)
-        .where(
-          mayAccess(
-            sharedWith(MUTUALS, boundDid(did)),
-            sql.ref('follow.subjectDid'),
-          ),
-        )
-
-    let page = mutuals().select([
+    let page = mutualsOf(db, did, query).select([
       'follow.subjectDid as did',
       'follow.cid as cid',
       'follow.sortAt as sortAt',
     ])
-    if (query) {
-      const pattern = containsPattern(query)
-      page = page.where(sql<boolean>`exists (
-        select 1 from actor qa
-        left join profile qp
-          on qp.uri = 'at://' || qa.did || '/app.bsky.actor.profile/self'
-        where qa.did = follow."subjectDid"
-          and (qa.handle ilike ${pattern} or qp."displayName" ilike ${pattern}))`)
-    }
     const keyset = new TimeCidKeyset(ref('follow.sortAt'), ref('follow.cid'))
     page = paginate(page, { limit, cursor, keyset, tryIndex: true })
     const { items, cursor: next } = keyset.page(await page.execute(), limit)
@@ -379,7 +372,7 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
       cursor || query
         ? undefined
         : await countWithin(db, MUTUALS_COUNT_TIMEOUT_MS, (txn) =>
-            mutuals(txn)
+            mutualsOf(txn, did)
               .select(sql<number>`count(*)::int`.as('mutuals'))
               .executeTakeFirstOrThrow()
               .then((row) => row.mutuals),
@@ -482,10 +475,7 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
     const { did, limit, cursor, query } = req
     const { ref } = db.db.dynamic
     const subject = sql.ref('follow.subjectDid')
-    let page = db.db
-      .selectFrom('follow')
-      .where('follow.creator', '=', did)
-      .where(mayAccess(sharedWith(MUTUALS, boundDid(did)), subject))
+    let page = mutualsOf(db, did, query)
       // One who left cannot be chosen, so they are not offered.
       .where(sql<boolean>`not ${hasLeft(did, subject)}`)
       .select([
@@ -494,18 +484,9 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
         'follow.sortAt as sortAt',
         isCloseFriend(boundDid(did), subject).as('closeFriend'),
         sql<string | null>`(
-          select min(cf.uri) from ${listed(did)}
-            and cf."subjectDid" = follow."subjectDid")`.as('record'),
+          select min(acf.uri) from ${choicesOf(boundDid(did))}
+            and acf."subjectDid" = follow."subjectDid")`.as('record'),
       ])
-    if (query) {
-      const pattern = containsPattern(query)
-      page = page.where(sql<boolean>`exists (
-        select 1 from actor qa
-        left join profile qp
-          on qp.uri = 'at://' || qa.did || '/app.bsky.actor.profile/self'
-        where qa.did = follow."subjectDid"
-          and (qa.handle ilike ${pattern} or qp."displayName" ilike ${pattern}))`)
-    }
     const keyset = new TimeCidKeyset(ref('follow.sortAt'), ref('follow.cid'))
     page = paginate(page, { limit, cursor, keyset, tryIndex: true })
     const { items, cursor: next } = keyset.page(await page.execute(), limit)
@@ -513,7 +494,7 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
       cursor || query
         ? undefined
         : await sql<{ records: number }>`
-            select count(*)::int as records from ${listed(did)}
+            select count(*)::int as records from ${choicesOf(boundDid(did))}
           `
             .execute(db.db)
             .then((res) => res.rows[0].records)

@@ -63,6 +63,13 @@ export const isMutual = (a: DidSql, b: DidSql) => sql<SqlBool>`(
   ${follows(a, b)} and ${follows(b, a)}
   and not ${blocks(a, b)} and not ${blocks(b, a)})`
 
+/** The choices of close friends in the lists `owner` keeps now, as `acf`. */
+export const choicesOf = (owner: DidSql) => sql`space_close_friend acf
+  join audience_space als on als.uri = acf."spaceUri"
+    and als.active and als.audience = ${sql.lit(LISTS)}
+    and als.did = acf.creator
+  where acf.creator = ${owner}`
+
 /**
  * Whether `owner` chose `viewer` as a close friend and `viewer` has not left.
  * A choice stands only by the two follows it names, so following again after
@@ -70,11 +77,7 @@ export const isMutual = (a: DidSql, b: DidSql) => sql<SqlBool>`(
  */
 export const isCloseFriend = (owner: DidSql, viewer: DidSql) => sql<SqlBool>`(
   exists (
-    select 1 from space_close_friend acf
-    join audience_space als on als.uri = acf."spaceUri"
-      and als.active and als.audience = ${sql.lit(LISTS)}
-      and als.did = acf.creator
-    where acf.creator = ${owner} and acf."subjectDid" = ${viewer}
+    select 1 from ${choicesOf(owner)} and acf."subjectDid" = ${viewer}
       and exists (
         select 1 from follow aff
         where aff.uri = acf."followUri" and aff.creator = acf.creator
