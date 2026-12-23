@@ -14,7 +14,7 @@ import type {
   HydrateCtxWithViewer,
   HydrationState,
 } from '../../../../hydration/hydrator.js'
-import { app } from '../../../../lexicons/index.js'
+import { app, community } from '../../../../lexicons/index.js'
 import {
   type HydrationFnInput,
   type PresentationFnInput,
@@ -481,6 +481,9 @@ const notificationAvailable = (
       )
     case NOTIFICATION_REASON.CONTACT_MATCH:
       return !!actor.profile && !!actor.profileCid
+    case NOTIFICATION_REASON.CLOSE_FRIEND_ADDED:
+      // Listed only while the choice stands; its record is not the viewer's to read.
+      return true
     default:
       return false
   }
@@ -553,7 +556,10 @@ const presentation = (
     } else if (
       defs.verifiedNotification.$isTypeOf(kind) ||
       defs.unverifiedNotification.$isTypeOf(kind) ||
-      defs.contactMatchNotification.$isTypeOf(kind)
+      defs.contactMatchNotification.$isTypeOf(kind) ||
+      community.blacksky.notification.getGroupedNotifications.closeFriendAddedNotification.$isTypeOf(
+        kind,
+      )
     ) {
       profileDids.add(kind.actor)
     }

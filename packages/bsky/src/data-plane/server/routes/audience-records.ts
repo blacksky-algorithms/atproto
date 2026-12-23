@@ -191,7 +191,7 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
             and ${mine('vl')}) as "viewerLike",
         (select min(vr.uri) from space_repost vr
           where vr.subject = r.uri and vr.creator = ${viewer}
-            and ${mine('vr')}) as "viewerRepost",
+            and ${showsReposts(space)} and ${mine('vr')}) as "viewerRepost",
         (select coalesce(json_agg(l), '[]'::json) from (
           select ln.src, ln.val, ln.cts, ln.exp, ln.cid from (
             select ld.*,

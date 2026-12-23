@@ -163,6 +163,7 @@ export function parseRawNotification(
           : undefined,
         indexedAt,
       }
+    case NOTIFICATION_REASON.CLOSE_FRIEND_ADDED:
     case NOTIFICATION_REASON.CONTACT_MATCH:
     case NOTIFICATION_REASON.MENTION:
     case NOTIFICATION_REASON.SUBSCRIBED_POST:

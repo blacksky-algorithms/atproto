@@ -12,7 +12,11 @@ import {
   spaceOf,
 } from '../audience-access.js'
 import type { Database } from '../db/index.js'
-import { TimeCidKeyset, paginate } from '../db/pagination.js'
+import {
+  CreatedAtDidKeyset,
+  TimeCidKeyset,
+  paginate,
+} from '../db/pagination.js'
 import type { AudienceSpace } from '../db/tables/audience.js'
 import { valuesList } from '../db/util.js'
 
@@ -113,9 +117,6 @@ const hasLeft = (ownerDid: string, did: RawBuilder<unknown>) =>
   sql<boolean>`exists (
     select 1 from audience_left lf
     where lf."ownerDid" = ${ownerDid} and lf.did = ${did})`
-
-const hex = (text: string) => Buffer.from(text).toString('hex')
-const unhex = (text: string) => Buffer.from(text, 'hex').toString()
 
 export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
   async ensureAudienceSpace(req) {
@@ -445,30 +446,21 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
   },
 
   async getAudienceLeft(req) {
+    const { ref } = db.db.dynamic
     const limit = Math.min(req.limit || DEFAULT_APPS_PAGE, MAX_APPS_PAGE)
-    let page = db.db
-      .selectFrom('audience_left')
-      .select(['ownerDid', 'createdAt'])
-      .where('did', '=', req.did)
-      .orderBy('createdAt', 'desc')
-      .orderBy('ownerDid', 'desc')
-      .limit(limit + 1)
-    if (req.cursor) {
-      const [at, owner = ''] = req.cursor.split('/')
-      page = page.where(
-        sql<boolean>`("createdAt", "ownerDid") < (${at}, ${unhex(owner)})`,
-      )
-    }
-    const rows = await page.execute()
-    const shown = rows.slice(0, limit)
-    const last = shown.at(-1)
-    return {
-      dids: shown.map((row) => row.ownerDid),
-      cursor:
-        rows.length > limit && last
-          ? `${last.createdAt}/${hex(last.ownerDid)}`
-          : undefined,
-    }
+    const keyset = new CreatedAtDidKeyset(
+      ref('audience_left.createdAt'),
+      ref('audience_left.ownerDid'),
+    )
+    const page = keyset.paginate(
+      db.db
+        .selectFrom('audience_left')
+        .select(['audience_left.ownerDid as did', 'audience_left.createdAt'])
+        .where('audience_left.did', '=', req.did),
+      { limit, cursor: req.cursor || undefined, tryIndex: true },
+    )
+    const { items, cursor } = keyset.page(await page.execute(), limit)
+    return { dids: items.map((row) => row.did), cursor }
   },
 
   async getAudienceCloseFriends(req) {

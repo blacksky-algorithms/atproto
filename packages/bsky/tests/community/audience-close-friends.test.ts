@@ -23,6 +23,8 @@ const GET_LIKES = 'app.bsky.feed.getLikes'
 const GET_REPOSTED_BY = 'app.bsky.feed.getRepostedBy'
 const NOTIFS = 'app.bsky.notification.listNotifications'
 const UNREAD = 'app.bsky.notification.getUnreadCount'
+const GROUPED = 'app.bsky.notification.getGroupedNotifications'
+const OUR_GROUPED = 'community.blacksky.notification.getGroupedNotifications'
 const ADDED = 'close-friend-added'
 const THEIRS = 'https://theirs.example/client-metadata.json'
 
@@ -443,6 +445,14 @@ describe('close friends', () => {
         })
       ).body.posts
       expect(seen.repostCount).toBe(0)
+      const [own] = (
+        await call('bob', GET_POSTS, {
+          uris: [p.forFriends.uri],
+          audiences: '1',
+        })
+      ).body.posts
+      expect(own.uri).toBe(p.forFriends.uri)
+      expect(own.viewer.repost).toBeUndefined()
       const by = await call('dan', GET_REPOSTED_BY, {
         uri: p.forFriends.uri,
         audiences: '1',
@@ -794,6 +804,17 @@ describe('close friends', () => {
         (one) => one.reason === reason,
       )
     }
+    const grouped = async (who: Name, nsid: string, optIn = true) => {
+      const opted: Record<string, string> = optIn ? { audiences: '1' } : {}
+      const res = await call(who, nsid, { limit: 50, ...opted })
+      expect(res.status).toBe(200)
+      return (res.body.groups as Body[])
+        .map((group) => group.kind as Body)
+        .filter(
+          (kind) =>
+            kind.$type === `${OUR_GROUPED}#closeFriendAddedNotification`,
+        )
+    }
     const tellOfQuote = async (quote: Written, by: Name) => {
       const { id } = await network.bsky.db.db
         .insertInto('notification')
@@ -846,6 +867,18 @@ describe('close friends', () => {
       expect(await unread('bob', true)).toBe((await unread('bob', false)) + 1)
     })
 
+    it('is grouped alone, with the one who chose them.', async () => {
+      for (const nsid of [GROUPED, OUR_GROUPED]) {
+        const [one, ...more] = await grouped('bob', nsid)
+        expect(more, nsid).toEqual([])
+        expect(one.actor, nsid).toBe(did.alice)
+        expect(await grouped('bob', nsid, false), nsid).toEqual([])
+        for (const who of ['carol', 'frank', 'gina', 'hal'] as const) {
+          expect(await grouped(who, nsid), `${nsid} ${who}`).toEqual([])
+        }
+      }
+    })
+
     it('reaches no one who is not that close friend now.', async () => {
       for (const who of ['carol', 'frank', 'gina', 'hal'] as const) {
         expect(await told(who), who).toEqual([])
@@ -866,8 +899,10 @@ describe('close friends', () => {
     it('is gone for one who left, and back when they undo it.', async () => {
       await send('dan', LEAVE, { actor: did.alice })
       expect(await told('dan')).toEqual([])
+      expect(await grouped('dan', OUR_GROUPED)).toEqual([])
       await send('dan', LEAVE, { actor: did.alice, left: false })
       expect(await told('dan')).toHaveLength(1)
+      expect(await grouped('dan', OUR_GROUPED)).toHaveLength(1)
     })
   })
 
