@@ -22,7 +22,10 @@
           "description": "The space, as a space-ref."
         },
         "did": { "type": "string", "format": "did" },
-        "audience": { "type": "string", "knownValues": ["mutuals"] },
+        "audience": {
+          "type": "string",
+          "knownValues": ["mutuals", "close-friends", "lists"]
+        },
         "managingApp": {
           "type": "string",
           "description": "The service that decides access to the space."

@@ -5,6 +5,7 @@ import {
   type Un$Typed,
   type Unknown$TypedObject,
   type UriString,
+  asUnknown$TypedObject,
   atUri,
 } from '@atproto/lex-schema'
 import {
@@ -42,7 +43,7 @@ import {
   parseString,
 } from '../hydration/util.js'
 import type { ImagePreset, ImageUriBuilder } from '../image/uri.js'
-import { app, site } from '../lexicons/index.js'
+import { app, community, site } from '../lexicons/index.js'
 import { viewsLogger } from '../logger.js'
 import type { Notification } from '../proto/bsky_pb.js'
 import {
@@ -3059,6 +3060,12 @@ export class Views {
         cid: notificationDeletedRecordCid,
         record: notificationDeletedRecord,
       }
+    } else if (notif.reason === NOTIFICATION_REASON.CLOSE_FRIEND_ADDED) {
+      // The one told cannot read the record that chose them.
+      recordInfo = {
+        cid: notificationDeletedRecordCid,
+        record: notificationDeletedRecord,
+      }
     } else if (uri.collection === app.bsky.feed.post.$type) {
       recordInfo = state.posts?.get(notif.uri as AtUriString)
     } else if (uri.collection === 'community.blacksky.feed.post') {
@@ -3278,6 +3285,13 @@ export class Views {
         kind = defs.contactMatchNotification.$build({
           actor: newestItem.actorDid,
         })
+        break
+      case NOTIFICATION_REASON.CLOSE_FRIEND_ADDED:
+        kind = asUnknown$TypedObject(
+          community.blacksky.notification.getGroupedNotifications.closeFriendAddedNotification.$build(
+            { actor: newestItem.actorDid },
+          ),
+        )
         break
       default:
         return

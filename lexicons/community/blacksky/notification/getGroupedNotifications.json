@@ -117,7 +117,8 @@
             "#verifiedNotification",
             "#unverifiedNotification",
             "#starterPackJoinedNotification",
-            "#contactMatchNotification"
+            "#contactMatchNotification",
+            "#closeFriendAddedNotification"
           ]
         }
       }
@@ -572,6 +573,17 @@
     "contactMatchNotification": {
       "type": "object",
       "description": "A contact of the requesting account joined Bluesky.",
+      "required": ["actor"],
+      "properties": {
+        "actor": {
+          "type": "string",
+          "format": "did"
+        }
+      }
+    },
+    "closeFriendAddedNotification": {
+      "type": "object",
+      "description": "An actor chose the requesting account as a close friend.",
       "required": ["actor"],
       "properties": {
         "actor": {

@@ -33,6 +33,7 @@ const CHANNEL = 'notification_push_inserted'
 // pass, so a single tick never scans the whole table.
 const MAX_MAINTENANCE_BATCHES = 50
 const DEFAULT_ENABLED_REASONS = new Set([
+  'close-friend-added',
   'follow',
   'like',
   'like-via-repost',
@@ -1068,6 +1069,8 @@ export function shouldPushForReason(
   if (!DEFAULT_ENABLED_REASONS.has(reason)) return false
   if (!prefs) return true
   switch (reason) {
+    case 'close-friend-added':
+      return true
     case 'follow':
       return prefs.follow?.push ?? true
     case 'like':

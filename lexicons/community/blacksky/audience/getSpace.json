@@ -12,7 +12,7 @@
           "actor": { "type": "string", "format": "did" },
           "audience": {
             "type": "string",
-            "knownValues": ["mutuals"],
+            "knownValues": ["mutuals", "close-friends", "lists"],
             "default": "mutuals"
           }
         }

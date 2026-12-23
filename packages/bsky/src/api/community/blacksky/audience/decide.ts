@@ -1,5 +1,9 @@
+import { SHARED_AUDIENCES } from './space.js'
+
 export type AccessQuestion = {
   spaceDid: string
+  /** What the space is for, as its key says. */
+  audience: string
   repo?: string
   clientId?: string
 }
@@ -67,7 +71,7 @@ export const decideAccess = (
   facts: AccessFacts,
   settings: AccessSettings,
 ): AccessAnswer => {
-  const { spaceDid, repo, clientId } = question
+  const { spaceDid, audience, repo, clientId } = question
   const appAllowed = appMayRead(facts.appsJson, clientId, settings.blockedApps)
   const live = facts.registered && facts.active
   if (repo === spaceDid) {
@@ -81,6 +85,10 @@ export const decideAccess = (
       appAllowed,
       currentWriter: false,
     }
+  }
+  // Lists are their owner's alone: nobody else reads them or writes there.
+  if (!SHARED_AUDIENCES.includes(audience)) {
+    return { read: false, write: false, appAllowed, currentWriter: false }
   }
   if (repo === settings.modDid) {
     return {

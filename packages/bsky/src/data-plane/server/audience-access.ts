@@ -1,23 +1,41 @@
 import { type RawBuilder, type SqlBool, sql } from 'kysely'
 import { isValidDid } from '@atproto/syntax'
+import { NOTIFICATION_REASON } from '../../api/app/bsky/notification/constants.js'
+import {
+  CLOSE_FRIENDS,
+  LISTS,
+  MUTUALS,
+} from '../../api/community/blacksky/audience/space.js'
 import { app } from '../../lexicons/index.js'
 
 const POST = app.bsky.feed.post.$type
+const REPOST = app.bsky.feed.repost.$type
 
 /** The kinds of record a space is read for. */
-export const READABLE = [
-  POST,
-  app.bsky.feed.like.$type,
-  app.bsky.feed.repost.$type,
-]
+export const READABLE = [POST, app.bsky.feed.like.$type, REPOST]
 
 /**
  * A DID as SQL: a column of the enclosing query or a bound value. The table
  * aliases used below (af, ab, alb, al, ali, aa, atd, ar, asp, apo, avr, asl,
- * alr) must not be used by a caller.
+ * alr, acf, als, aff, afb, alf, atf) must not be used by a caller.
  */
 export type DidSql = RawBuilder<unknown>
 export type UriSql = RawBuilder<unknown>
+
+/** A space as SQL: its owner and which audience of theirs it is for. */
+export type SpaceSql = { owner: DidSql; audience: RawBuilder<unknown> }
+
+/** The space in the `audience_space` row that `alias` names. */
+export const spaceOf = (alias: string): SpaceSql => ({
+  owner: sql.ref(`${alias}.did`),
+  audience: sql.ref(`${alias}.audience`),
+})
+
+/** What `owner` shares with an audience, whether or not a space holds it. */
+export const sharedWith = (audience: string, owner: DidSql): SpaceSql => ({
+  owner,
+  audience: sql.lit(audience),
+})
 
 export const boundDid = (did: string): DidSql => sql`${did}::varchar`
 
@@ -45,27 +63,71 @@ export const isMutual = (a: DidSql, b: DidSql) => sql<SqlBool>`(
   ${follows(a, b)} and ${follows(b, a)}
   and not ${blocks(a, b)} and not ${blocks(b, a)})`
 
-/** The one rule for who may see what an account shares with its mutuals. */
-export const mayAccess = (owner: DidSql, viewer: DidSql) => sql<SqlBool>`(
-  ${isActive(owner)} and ${isActive(viewer)}
-  and (${owner} = ${viewer} or ${isMutual(owner, viewer)}))`
+/** The choices of close friends in the lists `owner` keeps now, as `acf`. */
+export const choicesOf = (owner: DidSql) => sql`space_close_friend acf
+  join audience_space als on als.uri = acf."spaceUri"
+    and als.active and als.audience = ${sql.lit(LISTS)}
+    and als.did = acf.creator
+  where acf.creator = ${owner}`
 
-/** Whether `viewer` may see what `writer` wrote in the space of `owner`. */
-export const maySee = (owner: DidSql, writer: DidSql, viewer: DidSql) =>
+/**
+ * Whether `owner` chose `viewer` as a close friend and `viewer` has not left.
+ * A choice stands only by the two follows it names, so following again after
+ * an unfollow does not bring it back.
+ */
+export const isCloseFriend = (owner: DidSql, viewer: DidSql) => sql<SqlBool>`(
+  exists (
+    select 1 from ${choicesOf(owner)} and acf."subjectDid" = ${viewer}
+      and exists (
+        select 1 from follow aff
+        where aff.uri = acf."followUri" and aff.creator = acf.creator
+          and aff."subjectDid" = acf."subjectDid")
+      and exists (
+        select 1 from follow afb
+        where afb.uri = acf."followedByUri"
+          and afb.creator = acf."subjectDid"
+          and afb."subjectDid" = acf.creator))
+  and not exists (
+    select 1 from audience_left alf
+    where alf."ownerDid" = ${owner} and alf.did = ${viewer}))`
+
+/**
+ * The one rule for who may see what an account shares in a space: its mutuals,
+ * or those of them it chose as close friends. A space for no audience known
+ * here is its owner's alone.
+ */
+export const mayAccess = (space: SpaceSql, viewer: DidSql) => sql<SqlBool>`(
+  ${isActive(space.owner)} and ${isActive(viewer)}
+  and (${space.owner} = ${viewer} or (
+    ${isMutual(space.owner, viewer)}
+    and (${space.audience} = ${sql.lit(MUTUALS)}
+      or (${space.audience} = ${sql.lit(CLOSE_FRIENDS)}
+        and ${isCloseFriend(space.owner, viewer)})))))`
+
+/** Whether `viewer` may see what `writer` wrote in `space`. */
+export const maySee = (space: SpaceSql, writer: DidSql, viewer: DidSql) =>
   sql<SqlBool>`(${writer} = ${viewer}
-    or (${mayAccess(owner, viewer)} and ${mayAccess(owner, writer)}))`
+    or (${mayAccess(space, viewer)} and ${mayAccess(space, writer)}))`
 
-/** Whether `viewer` wrote the public post at `quoteUri`, which `writer` quotes. */
+/**
+ * Whether `viewer` wrote the public post at `quoteUri`, which `writer` quotes.
+ * Only in a space shared with mutuals: elsewhere it would tell them who is in it.
+ */
 export const mayOpenAsQuoted = (
-  owner: DidSql,
+  space: SpaceSql,
   writer: DidSql,
   viewer: DidSql,
   quoteUri: UriSql,
 ) => sql<SqlBool>`(
-  starts_with(${quoteUri}, 'at://' || ${viewer} || '/app.bsky.feed.post/')
-  and ${mayAccess(owner, writer)} and ${isActive(viewer)}
+  ${space.audience} = ${sql.lit(MUTUALS)}
+  and starts_with(${quoteUri}, 'at://' || ${viewer} || '/app.bsky.feed.post/')
+  and ${mayAccess(space, writer)} and ${isActive(viewer)}
   and not ${blocks(writer, viewer)} and not ${blocks(viewer, writer)}
-  and not ${blocks(owner, viewer)} and not ${blocks(viewer, owner)})`
+  and not ${blocks(space.owner, viewer)} and not ${blocks(viewer, space.owner)})`
+
+/** Whether reposts are shown in a space: only in one shared with mutuals. */
+export const showsReposts = (space: SpaceSql) =>
+  sql<SqlBool>`${space.audience} = ${sql.lit(MUTUALS)}`
 
 export const takenDown = (...uris: UriSql[]) => sql<SqlBool>`exists (
   select 1 from space_takedown atd where atd.uri in (${sql.join(uris)}))`
@@ -146,9 +208,10 @@ export const mayOpen = (
     and (ar.collection <> ${POST} or apo.uri is not null)
     and not ${takenDown(sql`ar.uri`, sql`asp.uri`)}
     and not ${labelledDown(sql`ar.uri`, sql`asp.did`, sql`ar.did`, viewer)}
-    and (${maySee(sql`asp.did`, sql`ar.did`, viewer)}
+    and (ar.collection <> ${REPOST} or ${showsReposts(spaceOf('asp'))})
+    and (${maySee(spaceOf('asp'), sql`ar.did`, viewer)}
       or (${asQuoted}
-        and ${mayOpenAsQuoted(sql`asp.did`, sql`ar.did`, viewer, sql`apo."quoteUri"`)})))`
+        and ${mayOpenAsQuoted(spaceOf('asp'), sql`ar.did`, viewer, sql`apo."quoteUri"`)})))`
 
 const inSpace = (uri: UriSql) => sql<SqlBool>`starts_with(${uri}, 'at:space/')`
 
@@ -161,11 +224,20 @@ export const outsideSpaces = (record: UriSql, subject: UriSql) =>
   sql<SqlBool>`(not ${inSpace(record)}
     and (${subject} is null or not ${inSpace(subject)}))`
 
+// The record that chose them is not theirs to open, so being told of it rests
+// on being that close friend still.
+const toldOfBeingChosen = (record: UriSql, viewer: DidSql) =>
+  sql<SqlBool>`exists (
+    select 1 from space_close_friend atf
+    where atf.uri = ${record} and atf."subjectDid" = ${viewer}
+      and ${mayAccess(sharedWith(CLOSE_FRIENDS, sql`atf.creator`), viewer)})`
+
 /**
  * Whether `viewer` may be told of a record in a space: they may open it, and
  * what it is about, and what a repost it came by passes on. What it is about
  * is otherwise public. A record outside every space is never told of as being
- * about one inside. The author of a quoted post is told of the quote alone.
+ * about one inside. The author of a quoted post is told of the quote alone,
+ * and a close friend of having been chosen.
  */
 export const mayBeTold = (
   record: UriSql,
@@ -174,10 +246,13 @@ export const mayBeTold = (
   reason: RawBuilder<unknown>,
 ) =>
   sql<SqlBool>`(${inSpace(record)}
-    and ${mayOpen(record, viewer, sql`${reason} = 'quote'`)}
-    and (${subject} is null
-      or (not ${inSpace(subject)} and not ${inCommunity(subject)})
-      or (${mayOpen(subject, viewer)} and not exists (
-        select 1 from space_repost avr
-        where avr.uri = ${subject}
-          and not ${mayOpen(sql`avr.subject`, viewer)}))))`
+    and case when ${reason} = ${sql.lit(NOTIFICATION_REASON.CLOSE_FRIEND_ADDED)}
+      then ${subject} is null and ${toldOfBeingChosen(record, viewer)}
+      else ${mayOpen(record, viewer, sql`${reason} = 'quote'`)}
+        and (${subject} is null
+          or (not ${inSpace(subject)} and not ${inCommunity(subject)})
+          or (${mayOpen(subject, viewer)} and not exists (
+            select 1 from space_repost avr
+            where avr.uri = ${subject}
+              and not ${mayOpen(sql`avr.subject`, viewer)})))
+      end)`

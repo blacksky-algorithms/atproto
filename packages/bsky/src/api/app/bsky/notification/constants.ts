@@ -1,5 +1,6 @@
 // As they come from the dataplane.
 export const NOTIFICATION_REASON = {
+  CLOSE_FRIEND_ADDED: 'close-friend-added',
   CONTACT_MATCH: 'contact-match',
   FOLLOW: 'follow',
   FOLLOW_BACK: 'follow-back',

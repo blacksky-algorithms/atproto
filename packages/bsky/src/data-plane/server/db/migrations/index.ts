@@ -101,3 +101,4 @@ export * as _20261116T120000000Z from './20261116T120000000Z-post-langs-tags-arr
 export * as _20261217T120000000Z from './20261217T120000000Z-add-space-records.js'
 export * as _20261222T120000000Z from './20261222T120000000Z-space-engagement-indexes.js'
 export * as _20261222T130000000Z from './20261222T130000000Z-audience-app-allowed-at.js'
+export * as _20261223T120000000Z from './20261223T120000000Z-add-close-friends.js'

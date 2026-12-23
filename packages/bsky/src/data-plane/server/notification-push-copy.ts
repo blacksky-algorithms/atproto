@@ -96,6 +96,8 @@ export function composePushCopy(
 
 function actionPhrase(row: NotificationRow): string | undefined {
   switch (row.reason) {
+    case 'close-friend-added':
+      return 'added you to Close Friends'
     case 'follow':
       return 'followed you'
     case 'like': {

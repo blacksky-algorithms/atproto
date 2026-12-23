@@ -1,9 +1,22 @@
 import type { ServiceImpl } from '@connectrpc/connect'
-import { type Selectable, sql } from 'kysely'
+import { type RawBuilder, type Selectable, sql } from 'kysely'
+import { MUTUALS } from '../../../api/community/blacksky/audience/space.js'
 import type { Service } from '../../../proto/bsky_connect.js'
-import { blocks, boundDid, mayAccess } from '../audience-access.js'
+import {
+  blocks,
+  boundDid,
+  choicesOf,
+  isCloseFriend,
+  mayAccess,
+  sharedWith,
+  spaceOf,
+} from '../audience-access.js'
 import type { Database } from '../db/index.js'
-import { TimeCidKeyset, paginate } from '../db/pagination.js'
+import {
+  CreatedAtDidKeyset,
+  TimeCidKeyset,
+  paginate,
+} from '../db/pagination.js'
 import type { AudienceSpace } from '../db/tables/audience.js'
 import { valuesList } from '../db/util.js'
 
@@ -37,6 +50,73 @@ const spaceView = (row: Selectable<AudienceSpace>) => ({
 
 const containsPattern = (text: string) =>
   `%${text.replace(/[\\%_]/g, (char) => `\\${char}`)}%`
+
+type AppsRule = { uri: string; json: string }
+
+// The rule an account keeps in each of its audience spaces.
+const appsRulesOf = (owner: RawBuilder<unknown>) => sql<AppsRule[] | null>`(
+  select json_agg(json_build_object('uri', r.uri, 'json', r.json))
+  from audience_space o
+  join space_record r
+    on r.uri = o.uri || '/' || o.did || ${`/${APPS_COLLECTION}/self`}
+  where o.did = ${owner} and o.active is true)`
+
+const datedAt = (rule: AppsRule): number => {
+  try {
+    const at = Date.parse(JSON.parse(rule.json)?.createdAt)
+    return Number.isNaN(at) ? -Infinity : at
+  } catch {
+    return -Infinity
+  }
+}
+
+/**
+ * One rule covers every audience an account shares with: the one it dated
+ * last. The time a copy was stored does not count, since an old copy can be
+ * stored again.
+ */
+export const newestAppsRule = (rules: AppsRule[] | null): string => {
+  let newest: AppsRule | undefined
+  let newestAt = -Infinity
+  for (const rule of rules ?? []) {
+    const at = datedAt(rule)
+    if (
+      !newest ||
+      at > newestAt ||
+      (at === newestAt && rule.uri > newest.uri)
+    ) {
+      newest = rule
+      newestAt = at
+    }
+  }
+  return newest?.json ?? ''
+}
+
+// The follows of `did` that it may share with as mutuals, narrowed to those named like `query`.
+const mutualsOf = (db: Database, did: string, query?: string) => {
+  const mutuals = db.db
+    .selectFrom('follow')
+    .where('follow.creator', '=', did)
+    .where(
+      mayAccess(
+        sharedWith(MUTUALS, boundDid(did)),
+        sql.ref('follow.subjectDid'),
+      ),
+    )
+  if (!query) return mutuals
+  const pattern = containsPattern(query)
+  return mutuals.where(sql<boolean>`exists (
+    select 1 from actor qa
+    left join profile qp
+      on qp.uri = 'at://' || qa.did || '/app.bsky.actor.profile/self'
+    where qa.did = follow."subjectDid"
+      and (qa.handle ilike ${pattern} or qp."displayName" ilike ${pattern}))`)
+}
+
+const hasLeft = (ownerDid: string, did: RawBuilder<unknown>) =>
+  sql<boolean>`exists (
+    select 1 from audience_left lf
+    where lf."ownerDid" = ${ownerDid} and lf.did = ${did})`
 
 export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
   async ensureAudienceSpace(req) {
@@ -107,7 +187,7 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
       .where('audience', '=', audience)
       // The index on a person's active space is only used when this reads "is true".
       .where('active', 'is', true)
-      .where(mayAccess(sql.ref('audience_space.did'), boundDid(viewerDid)))
+      .where(mayAccess(spaceOf('audience_space'), boundDid(viewerDid)))
       .executeTakeFirst()
     return { space: space && spaceView(space) }
   },
@@ -148,9 +228,7 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
         sql<boolean>`exists (
           select 1 from audience_space s
           where s.uri = pair.space and s.active
-            and ${mayAccess(sql.ref('s.did'), sql.ref('pair.did'))})`.as(
-          'allowed',
-        ),
+            and ${mayAccess(spaceOf('s'), sql.ref('pair.did'))})`.as('allowed'),
       ])
       .execute()
     const allowed = pairs.map(() => false)
@@ -166,16 +244,13 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
       .select([
         's.did as ownerDid',
         's.active as active',
-        mayAccess(sql.ref('s.did'), boundDid(repo)).as('mayAccess'),
+        's.audience as audience',
+        mayAccess(spaceOf('s'), boundDid(repo)).as('mayAccess'),
         sql<boolean>`exists (
           select 1 from audience_writer w
           where w."spaceUri" = s.uri and w.did = ${repo})`.as('wasWriter'),
         blocks(sql.ref('s.did'), boundDid(modDid)).as('ownerBlocksMod'),
-        sql<string | null>`(
-          select r.json from space_record r
-          where r.uri = s.uri || '/' || s.did || ${`/${APPS_COLLECTION}/self`})`.as(
-          'appsJson',
-        ),
+        appsRulesOf(sql.ref('s.did')).as('appsRules'),
       ])
       .executeTakeFirst()
     if (!facts) {
@@ -184,11 +259,12 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
     return {
       registered: true,
       active: facts.active,
+      audience: facts.audience,
       ownerDid: facts.ownerDid,
       mayAccess: !!facts.mayAccess,
       wasWriter: facts.wasWriter,
       ownerBlocksMod: !!facts.ownerBlocksMod,
-      appsJson: facts.appsJson ?? '',
+      appsJson: newestAppsRule(facts.appsRules),
     }
   },
 
@@ -265,11 +341,7 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
       .select([
         'r.clientId as clientId',
         'r.allowedAt as allowedAt',
-        sql<string | null>`(
-          select a.json from space_record a
-          where a.uri = s.uri || '/' || s.did || ${`/${APPS_COLLECTION}/self`})`.as(
-          'appsJson',
-        ),
+        appsRulesOf(sql.ref('s.did')).as('appsRules'),
       ])
       .orderBy('r.clientId')
       .orderBy('r.spaceUri')
@@ -278,7 +350,7 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
       apps: rows.map((row) => ({
         clientId: row.clientId,
         allowedAt: row.allowedAt ?? '',
-        appsJson: row.appsJson ?? '',
+        appsJson: newestAppsRule(row.appsRules),
       })),
       cursor: ids.length > limit ? clientIds.at(-1) : undefined,
     }
@@ -287,26 +359,11 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
   async getAudienceMutuals(req) {
     const { did, limit, cursor, query } = req
     const { ref } = db.db.dynamic
-    const mutuals = (on: Database = db) =>
-      on.db
-        .selectFrom('follow')
-        .where('follow.creator', '=', did)
-        .where(mayAccess(boundDid(did), sql.ref('follow.subjectDid')))
-
-    let page = mutuals().select([
+    let page = mutualsOf(db, did, query).select([
       'follow.subjectDid as did',
       'follow.cid as cid',
       'follow.sortAt as sortAt',
     ])
-    if (query) {
-      const pattern = containsPattern(query)
-      page = page.where(sql<boolean>`exists (
-        select 1 from actor qa
-        left join profile qp
-          on qp.uri = 'at://' || qa.did || '/app.bsky.actor.profile/self'
-        where qa.did = follow."subjectDid"
-          and (qa.handle ilike ${pattern} or qp."displayName" ilike ${pattern}))`)
-    }
     const keyset = new TimeCidKeyset(ref('follow.sortAt'), ref('follow.cid'))
     page = paginate(page, { limit, cursor, keyset, tryIndex: true })
     const { items, cursor: next } = keyset.page(await page.execute(), limit)
@@ -316,7 +373,7 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
       cursor || query
         ? undefined
         : await countWithin(db, MUTUALS_COUNT_TIMEOUT_MS, (txn) =>
-            mutuals(txn)
+            mutualsOf(txn, did)
               .select(sql<number>`count(*)::int`.as('mutuals'))
               .executeTakeFirstOrThrow()
               .then((row) => row.mutuals),
@@ -328,8 +385,10 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
     const { did, postUri, detached } = req
     const post = await db.db
       .selectFrom('space_post')
-      .select('quoteUri')
-      .where('uri', '=', postUri)
+      .innerJoin('audience_space', 'audience_space.uri', 'space_post.spaceUri')
+      .select('space_post.quoteUri')
+      .where('space_post.uri', '=', postUri)
+      .where('audience_space.audience', '=', MUTUALS)
       .executeTakeFirst()
     const quoteUri = post?.quoteUri
     if (!quoteUri?.startsWith(`at://${did}/`)) {
@@ -354,5 +413,91 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
         .execute()
     }
     return { found: true }
+  },
+
+  async setAudienceLeft(req) {
+    const { did, ownerDid, left } = req
+    if (!did || !ownerDid || did === ownerDid) return {}
+    if (left) {
+      // Only an account that exists can be left, so the rows have a bound.
+      await db.db
+        .insertInto('audience_left')
+        .columns(['ownerDid', 'did', 'createdAt'])
+        .expression((eb) =>
+          eb
+            .selectFrom('actor')
+            .where('actor.did', '=', ownerDid)
+            .select([
+              'actor.did as ownerDid',
+              sql<string>`${did}`.as('did'),
+              sql<string>`${new Date().toISOString()}`.as('createdAt'),
+            ]),
+        )
+        .onConflict((oc) => oc.doNothing())
+        .execute()
+    } else {
+      await db.db
+        .deleteFrom('audience_left')
+        .where('ownerDid', '=', ownerDid)
+        .where('did', '=', did)
+        .execute()
+    }
+    return {}
+  },
+
+  async getAudienceLeft(req) {
+    const { ref } = db.db.dynamic
+    const limit = Math.min(req.limit || DEFAULT_APPS_PAGE, MAX_APPS_PAGE)
+    const keyset = new CreatedAtDidKeyset(
+      ref('audience_left.createdAt'),
+      ref('audience_left.ownerDid'),
+    )
+    const page = keyset.paginate(
+      db.db
+        .selectFrom('audience_left')
+        .select(['audience_left.ownerDid as did', 'audience_left.createdAt'])
+        .where('audience_left.did', '=', req.did),
+      { limit, cursor: req.cursor || undefined, tryIndex: true },
+    )
+    const { items, cursor } = keyset.page(await page.execute(), limit)
+    return { dids: items.map((row) => row.did), cursor }
+  },
+
+  async getAudienceCloseFriends(req) {
+    const { did, limit, cursor, query } = req
+    const { ref } = db.db.dynamic
+    const subject = sql.ref('follow.subjectDid')
+    let page = mutualsOf(db, did, query)
+      // One who left cannot be chosen, so they are not offered.
+      .where(sql<boolean>`not ${hasLeft(did, subject)}`)
+      .select([
+        'follow.subjectDid as did',
+        'follow.cid as cid',
+        'follow.sortAt as sortAt',
+        isCloseFriend(boundDid(did), subject).as('closeFriend'),
+        sql<string | null>`(
+          select min(acf.uri) from ${choicesOf(boundDid(did))}
+            and acf."subjectDid" = follow."subjectDid")`.as('record'),
+      ])
+    const keyset = new TimeCidKeyset(ref('follow.sortAt'), ref('follow.cid'))
+    page = paginate(page, { limit, cursor, keyset, tryIndex: true })
+    const { items, cursor: next } = keyset.page(await page.execute(), limit)
+    const count =
+      cursor || query
+        ? undefined
+        : await sql<{ records: number }>`
+            select count(*)::int as records from ${choicesOf(boundDid(did))}
+          `
+            .execute(db.db)
+            .then((res) => res.rows[0].records)
+    return {
+      mutuals: items.map((row) => ({
+        did: row.did,
+        closeFriend: !!row.closeFriend,
+        record: row.record ?? '',
+      })),
+      cursor: next,
+      count,
+    }
   },
 })

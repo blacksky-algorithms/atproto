@@ -1,0 +1,29 @@
+{
+  "lexicon": 1,
+  "id": "community.blacksky.audience.leaveCloseFriends",
+  "defs": {
+    "main": {
+      "type": "procedure",
+      "description": "Leave an account's close friends, or undo that. While the caller has left, that account cannot make them a close friend. Requires auth.",
+      "input": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": ["actor"],
+          "properties": {
+            "actor": {
+              "type": "string",
+              "format": "did",
+              "description": "The account whose close friends the caller leaves."
+            },
+            "left": { "type": "boolean", "default": true }
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": { "type": "object", "properties": {} }
+      }
+    }
+  }
+}

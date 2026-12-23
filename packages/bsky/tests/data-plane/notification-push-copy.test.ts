@@ -42,6 +42,17 @@ describe('composePushCopy', () => {
     })
   })
 
+  it('says who added the recipient to Close Friends, and nothing more', () => {
+    const recordUri =
+      'at:space/did:plc:alice/community.blacksky.audience/lists/did:plc:alice/community.blacksky.audience.closeFriend/did:plc:rishi'
+    expect(
+      composePushCopy(
+        row({ reason: 'close-friend-added', recordUri, reasonSubject: null }),
+        ctx(),
+      ),
+    ).toEqual({ title: 'Alice added you to Close Friends', message: '' })
+  })
+
   it('composes a reply with snippet from recordUri', () => {
     expect(
       composePushCopy(

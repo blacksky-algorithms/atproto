@@ -8,6 +8,9 @@ import {
 } from '../../src/data-plane/server/db/migrations/20261217T120000000Z-add-space-records.js'
 import * as engagementIndexes from '../../src/data-plane/server/db/migrations/20261222T120000000Z-space-engagement-indexes.js'
 import * as appAllowedAt from '../../src/data-plane/server/db/migrations/20261222T130000000Z-audience-app-allowed-at.js'
+import * as closeFriends from '../../src/data-plane/server/db/migrations/20261223T120000000Z-add-close-friends.js'
+
+const CLOSE_FRIENDS_TABLES = ['audience_left', 'space_close_friend']
 
 const NEW_TABLES = [
   'audience_app_request',
@@ -64,7 +67,15 @@ describe('space tables migration', () => {
     // fail if one is dropped while they do.
     const run = db.db.transaction().execute(async (trx) => {
       const tx = trx as unknown as Kysely<unknown>
+      const latest = await describeSchema(tx)
+      const forFriends = ({ table }: { table: string }) =>
+        CLOSE_FRIENDS_TABLES.includes(table)
+      expect([
+        ...new Set(latest.filter(forFriends).map((row) => row.table)),
+      ]).toEqual(CLOSE_FRIENDS_TABLES)
+      await closeFriends.down(tx)
       const after = await describeSchema(tx)
+      expect(after).toEqual(latest.filter((row) => !forFriends(row)))
       await appAllowedAt.down(tx)
       const indexed = await describeSchema(tx)
       expect(indexed).not.toEqual(after)
@@ -84,6 +95,8 @@ describe('space tables migration', () => {
       expect(await describeSchema(tx)).toEqual(indexed)
       await appAllowedAt.up(tx)
       expect(await describeSchema(tx)).toEqual(after)
+      await closeFriends.up(tx)
+      expect(await describeSchema(tx)).toEqual(latest)
       throw undo
     })
     await expect(run).rejects.toBe(undo)
