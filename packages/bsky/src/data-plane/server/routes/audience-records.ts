@@ -18,6 +18,8 @@ import {
   mayAccess,
   mayOpenAsQuoted,
   maySee,
+  showsReposts,
+  spaceOf,
   stands,
   takenDown,
   wholeTime,
@@ -26,6 +28,7 @@ import type { Database } from '../db/index.js'
 import { TimeCidKeyset } from '../db/pagination.js'
 
 const POST = app.bsky.feed.post.$type
+const REPOST = app.bsky.feed.repost.$type
 const MAX_THREAD_DESCENDANTS = 200
 // For each source, so that one cannot write another's labels out of the list.
 const LABELS_SHOWN = 20
@@ -145,9 +148,10 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
     if (!viewerDid || !uris.length) return { records: uris.map(missing) }
     const viewer = boundDid(viewerDid)
     const owner = sql`s.did`
-    const asMutual = maySee(owner, sql`r.did`, viewer)
+    const space = spaceOf('s')
+    const asMutual = maySee(space, sql`r.did`, viewer)
     const asQuoted = mayOpenAsQuoted(
-      owner,
+      space,
       sql`r.did`,
       viewer,
       sql`p."quoteUri"`,
@@ -157,7 +161,7 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
         and not ${labelledDown(sql.ref(`${row}.uri`), owner, sql.ref(`${row}.creator`), viewer)}`
     const counted = (row: string) =>
       sql`${sql.ref(`${row}.spaceUri`)} = r."spaceUri"
-        and ${mayAccess(owner, sql.ref(`${row}.creator`))}
+        and ${mayAccess(space, sql.ref(`${row}.creator`))}
         and ${kept(row)}`
     const mine = (row: string) =>
       sql`${sql.ref(`${row}.spaceUri`)} = r."spaceUri" and ${kept(row)}`
@@ -166,6 +170,7 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
       : sql``
     const open = sql`not ${takenDown(sql`r.uri`, sql`s.uri`)}
       and not ${labelledDown(sql`r.uri`, owner, sql`r.did`, viewer)}
+      and (r.collection <> ${REPOST} or ${showsReposts(space)})
       and ${includeQuoting ? sql`(${asMutual} or ${asQuoted})` : asMutual}`
     const res = await sql<RecordRow>`
       select r.uri, r.cid, r.json, r."indexedAt", p."replyParent",
@@ -177,7 +182,8 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
         (select count(*) from space_like cl
           where cl.subject = r.uri and ${counted('cl')})::int as likes,
         (select count(*) from space_repost cr
-          where cr.subject = r.uri and ${counted('cr')})::int as reposts,
+          where cr.subject = r.uri and ${showsReposts(space)}
+            and ${counted('cr')})::int as reposts,
         (select count(*) from space_post cp
           where cp."replyParent" = r.uri and ${counted('cp')})::int as replies,
         (select min(vl.uri) from space_like vl
@@ -225,6 +231,7 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
     if (!viewerDid) return { uris: [] }
     const viewer = boundDid(viewerDid)
     const owner = sql`s.did`
+    const space = spaceOf('s')
     const { ref } = db.db.dynamic
     const keyset = new SortAtUriKeyset(ref('sortAt'), ref('uri'))
     const before = keyset.unpack(cursor)
@@ -238,8 +245,9 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
         and not ${takenDown(sql`p.uri`, sql`s.uri`, sql`e.uri`)}
         and not ${labelledDown(sql`p.uri`, owner, sql`p.creator`, viewer)}
         and not ${labelledDown(sql`e.uri`, owner, sql`e.creator`, viewer)}
-        and ${maySee(owner, sql`p.creator`, viewer)}
-        and ${maySee(owner, sql`e.creator`, viewer)}
+        and ${req.reposts ? showsReposts(space) : sql`true`}
+        and ${maySee(space, sql`p.creator`, viewer)}
+        and ${maySee(space, sql`e.creator`, viewer)}
       order by e."sortAt" desc, e.uri desc limit ${limit + 1}
     `.execute(db.db)
     const page = keyset.page(res.rows, limit)
@@ -252,7 +260,7 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
     const holder = writer ? sql`r.did` : sql`null`
     const servable = sql`not ${takenDown(sql`r.uri`, sql`s.uri`)}
       and not ${labelledDown(sql`r.uri`, sql`s.did`, sql`r.did`, holder)}
-      and ${writer ? isActive(sql`r.did`) : mayAccess(sql`s.did`, sql`r.did`)}
+      and ${writer ? isActive(sql`r.did`) : mayAccess(spaceOf('s'), sql`r.did`)}
       and not exists (
         select 1 from blob_takedown bt where bt.did = r.did and bt.cid = ${cid})`
     const res = await sql<{ spaceUri: string; did: string }>`
@@ -274,9 +282,9 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
     const { postUri, viewerDid, above, below, moderator } = req
     if (!viewerDid) return { uris: [] }
     const viewer = boundDid(viewerDid)
-    const asMutual = maySee(sql`s.did`, sql`p.creator`, viewer)
+    const asMutual = maySee(spaceOf('s'), sql`p.creator`, viewer)
     const asQuoted = mayOpenAsQuoted(
-      sql`s.did`,
+      spaceOf('s'),
       sql`p.creator`,
       viewer,
       sql`p."quoteUri"`,
@@ -287,9 +295,11 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
     const anchor = await sql<{
       spaceUri: string
       owner: string
+      audience: string
       limited: boolean
     }>`
-      select p."spaceUri", s.did as owner, not ${asMutual} as limited
+      select p."spaceUri", s.did as owner, s.audience,
+        not ${asMutual} as limited
       from space_post p
       join audience_space s on s.uri = p."spaceUri" and ${currentSpace(moderator)}
       where p.uri = ${postUri}
@@ -300,12 +310,13 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
     // Not even what they once wrote there themselves comes with it.
     if (found.limited && !moderator) return { uris: [postUri] }
     const owner = boundDid(found.owner)
+    const space = { owner, audience: sql`${found.audience}::varchar` }
     const shown = moderator
       ? sql`p."spaceUri" = ${found.spaceUri}`
       : sql`p."spaceUri" = ${found.spaceUri}
       and not ${takenDown(sql`p.uri`)}
       and not ${labelledDown(sql`p.uri`, owner, sql`p.creator`, viewer)}
-      and ${maySee(owner, sql`p.creator`, viewer)}`
+      and ${maySee(space, sql`p.creator`, viewer)}`
     const [ancestors, descendants] = await Promise.all([
       sql<{ uri: string }>`
         with recursive ancestor(uri, parent, height) as (

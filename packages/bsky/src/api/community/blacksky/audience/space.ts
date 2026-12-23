@@ -2,7 +2,13 @@ import { AtUri, SpaceRef, isValidTid } from '@atproto/syntax'
 
 export const AUDIENCE_SPACE_TYPE = 'community.blacksky.audience'
 
-export type Audience = 'mutuals'
+export const AUDIENCES = ['mutuals', 'close-friends', 'lists'] as const
+
+/**
+ * What a space is for: posts for the owner's mutuals or for their close
+ * friends, or the lists only the owner reads.
+ */
+export type Audience = (typeof AUDIENCES)[number]
 
 export type AudienceSpaceRef = {
   uri: string
@@ -10,13 +16,14 @@ export type AudienceSpaceRef = {
   audience: Audience
 }
 
-const audienceOfKey = (skey: string): Audience | null => {
-  if (skey === 'mutuals') return 'mutuals'
-  const [audience, tid, ...rest] = skey.split('-')
-  return audience === 'mutuals' && rest.length === 0 && isValidTid(tid)
-    ? 'mutuals'
-    : null
-}
+// A space made after one was deleted has a key of its own: the audience, then a TID.
+const audienceOfKey = (skey: string): Audience | null =>
+  AUDIENCES.find(
+    (audience) =>
+      skey === audience ||
+      (skey.startsWith(`${audience}-`) &&
+        isValidTid(skey.slice(audience.length + 1))),
+  ) ?? null
 
 /** An audience space named by its exact space-ref, or null. */
 export const parseAudienceSpace = (uri: string): AudienceSpaceRef | null => {

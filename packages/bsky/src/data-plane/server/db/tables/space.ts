@@ -6,6 +6,7 @@ export const likeTableName = 'space_like'
 export const repostTableName = 'space_repost'
 export const labelTableName = 'space_label'
 export const takedownTableName = 'space_takedown'
+export const closeFriendTableName = 'space_close_friend'
 
 export interface SpaceRecord {
   uri: string
@@ -71,6 +72,17 @@ export interface SpaceTakedown {
   createdAt: string
 }
 
+export interface SpaceCloseFriend {
+  uri: string
+  spaceUri: string
+  creator: string
+  subjectDid: string
+  followUri: string
+  followedByUri: string
+  createdAt: string
+  indexedAt: string
+}
+
 export type PartialDB = {
   [recordTableName]: SpaceRecord
   [postTableName]: SpacePost
@@ -78,4 +90,5 @@ export type PartialDB = {
   [repostTableName]: SpaceEngagement
   [labelTableName]: SpaceLabel
   [takedownTableName]: SpaceTakedown
+  [closeFriendTableName]: SpaceCloseFriend
 }

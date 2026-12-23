@@ -2142,6 +2142,9 @@ service Service {
   rpc ListAudienceApps(ListAudienceAppsRequest) returns (ListAudienceAppsResponse);
   rpc GetAudienceMutuals(GetAudienceMutualsRequest) returns (GetAudienceMutualsResponse);
   rpc SetAudienceQuoteDetached(SetAudienceQuoteDetachedRequest) returns (SetAudienceQuoteDetachedResponse);
+  rpc SetAudienceLeft(SetAudienceLeftRequest) returns (SetAudienceLeftResponse);
+  rpc GetAudienceLeft(GetAudienceLeftRequest) returns (GetAudienceLeftResponse);
+  rpc GetAudienceCloseFriends(GetAudienceCloseFriendsRequest) returns (GetAudienceCloseFriendsResponse);
   rpc GetAudienceRecords(GetAudienceRecordsRequest) returns (GetAudienceRecordsResponse);
   rpc GetAudienceThread(GetAudienceThreadRequest) returns (GetThreadResponse);
   rpc GetAudienceEngagement(GetAudienceEngagementRequest) returns (GetAudienceEngagementResponse);
@@ -2379,6 +2382,7 @@ message GetAudienceAccessFactsResponse {
   bool was_writer = 5;
   bool owner_blocks_mod = 6;
   string apps_json = 7;
+  string audience = 8;
 }
 
 message RecordAudienceAccessRequest {
@@ -2428,6 +2432,46 @@ message SetAudienceQuoteDetachedRequest {
 
 message SetAudienceQuoteDetachedResponse {
   bool found = 1;
+}
+
+message SetAudienceLeftRequest {
+  string did = 1;
+  string owner_did = 2;
+  bool left = 3;
+}
+
+message SetAudienceLeftResponse {}
+
+message GetAudienceLeftRequest {
+  string did = 1;
+  int32 limit = 2;
+  string cursor = 3;
+}
+
+message GetAudienceLeftResponse {
+  repeated string dids = 1;
+  string cursor = 2;
+}
+
+message GetAudienceCloseFriendsRequest {
+  string did = 1;
+  int32 limit = 2;
+  string cursor = 3;
+  string query = 4;
+}
+
+message AudienceCloseFriend {
+  string did = 1;
+  // Whether the account is a close friend of the caller now.
+  bool close_friend = 2;
+  // The caller's record for the account, if there is one.
+  string record = 3;
+}
+
+message GetAudienceCloseFriendsResponse {
+  repeated AudienceCloseFriend mutuals = 1;
+  string cursor = 2;
+  optional int32 count = 3;
 }
 
 message GetAudienceRecordsRequest {

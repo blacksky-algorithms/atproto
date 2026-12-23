@@ -17,6 +17,7 @@ const settings = { modDid: MOD, syncerClientIds: [OURS], blockedApps: [BAD] }
 const facts = (over: Partial<AccessFacts> = {}): AccessFacts => ({
   registered: true,
   active: true,
+  audience: 'mutuals',
   mayAccess: false,
   wasWriter: false,
   ownerBlocksMod: false,
@@ -233,5 +234,50 @@ describe('who may read and write', () => {
     expect(allowed(THEIRS)).toBe(true)
     expect(allowed(BAD)).toBe(false)
     expect(allowed()).toBe(false)
+  })
+})
+
+describe('a space of lists', () => {
+  const lists = { audience: 'lists', mayAccess: true, wasWriter: true }
+
+  it('is read and written by its owner.', () => {
+    expect(answer({ repo: OWNER, clientId: OURS }, lists)).toEqual({
+      read: true,
+      write: true,
+    })
+  })
+
+  it('is read by the syncer.', () => {
+    expect(answer({ clientId: OURS }, lists)).toEqual({
+      read: true,
+      write: false,
+    })
+  })
+
+  it.each([
+    ['a mutual', BOB],
+    ['the moderation account', MOD],
+  ])('is neither read nor written by %s.', (_who, repo) => {
+    expect(answer({ repo, clientId: OURS }, lists)).toEqual({
+      read: false,
+      write: false,
+    })
+  })
+
+  it("is its owner's alone when what it is for is not known.", () => {
+    expect(
+      answer({ repo: BOB, clientId: OURS }, { ...lists, audience: 'other' }),
+    ).toEqual({ read: false, write: false })
+  })
+})
+
+describe('a space for close friends', () => {
+  it('is read and written by one who may see it, as a mutuals space is.', () => {
+    const over = { audience: 'close-friends', mayAccess: true }
+    expect(answer({ repo: BOB, clientId: OURS }, over)).toEqual({
+      read: true,
+      write: true,
+    })
+    expect(answer({ repo: MOD, clientId: OURS }, over).write).toBe(true)
   })
 })

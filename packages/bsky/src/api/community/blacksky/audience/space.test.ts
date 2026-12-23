@@ -42,6 +42,21 @@ describe('the address of an audience space', () => {
     )
   })
 
+  it.each(['close-friends', 'lists'])(
+    'is that of a %s space, first or later.',
+    (audience) => {
+      const uri = `at:space/did:plc:alice/community.blacksky.audience/${audience}`
+      expect(parseAudienceSpace(uri)).toEqual({
+        uri,
+        did: 'did:plc:alice',
+        audience,
+      })
+      expect(parseAudienceSpace(`${uri}-3kabc2defgh2a`)?.audience).toBe(
+        audience,
+      )
+    },
+  )
+
   it('is not a record, another kind of space, or another key.', () => {
     for (const uri of [
       RECORD,
@@ -49,6 +64,10 @@ describe('the address of an audience space', () => {
       `${SPACE}-later`,
       `${SPACE}-3kabc2defgh2a-more`,
       'at:space/did:plc:alice/community.blacksky.audience/friends',
+      'at:space/did:plc:alice/community.blacksky.audience/close',
+      'at:space/did:plc:alice/community.blacksky.audience/close-friends-later',
+      'at:space/did:plc:alice/community.blacksky.audience/close-3kabc2defgh2a',
+      'at:space/did:plc:alice/community.blacksky.audience/mutuals-friends-3kabc2defgh2a',
       '',
     ]) {
       expect(parseAudienceSpace(uri)).toBeNull()

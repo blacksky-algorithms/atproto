@@ -6,6 +6,8 @@ import {
   labelledDown,
   mayAccess,
   maySee,
+  showsReposts,
+  spaceOf,
   takenDown,
 } from './audience-access.js'
 import type { Database } from './db/index.js'
@@ -42,36 +44,38 @@ export const getAudienceTimelineRows = async (
   const { limit, bounds } = opts
   const viewer = boundDid(opts.viewerDid)
   const owner = sql`sp.did`
+  const space = spaceOf('sp')
   const followed = (creator: RawBuilder<unknown>) =>
     sql`(${creator} = ${viewer} or ${follows(viewer, creator)})`
   const res = await sql<AudienceFeedRow>`
     with readable as (
-      select s.uri, s.did from audience_space s
+      select s.uri, s.did, s.audience from audience_space s
       where s.active is true and s.did = ${viewer}
       union all
-      select s.uri, s.did from follow rf
+      select s.uri, s.did, s.audience from follow rf
       join audience_space s on s.did = rf."subjectDid" and s.active is true
-      where rf.creator = ${viewer} and ${mayAccess(sql`s.did`, viewer)}
+      where rf.creator = ${viewer} and ${mayAccess(spaceOf('s'), viewer)}
     )
     select i.* from readable sp cross join lateral (
       (select ${postColumns} from space_post p
         where p."spaceUri" = sp.uri ${bounds}
           and ${followed(sql`p.creator`)}
-          and ${mayAccess(owner, sql`p.creator`)}
+          and ${mayAccess(space, sql`p.creator`)}
           and not ${takenDown(sql`p.uri`, sql`sp.uri`)}
           and not ${labelledDown(sql`p.uri`, owner, sql`p.creator`, viewer)}
         ${newestFirst(sql`p`)} limit ${limit})
       union all
       (select ${repostColumns} from space_repost x
         where x."spaceUri" = sp.uri ${bounds}
+          and ${showsReposts(space)}
           and ${followed(sql`x.creator`)}
-          and ${mayAccess(owner, sql`x.creator`)}
+          and ${mayAccess(space, sql`x.creator`)}
           and not ${takenDown(sql`x.uri`)}
           and not ${labelledDown(sql`x.uri`, owner, sql`x.creator`, viewer)}
           and exists (
             select 1 from space_post xp
             where xp.uri = x.subject and xp."spaceUri" = sp.uri
-              and ${mayAccess(owner, sql`xp.creator`)}
+              and ${mayAccess(space, sql`xp.creator`)}
               and not ${takenDown(sql`xp.uri`, sql`sp.uri`)}
               and not ${labelledDown(sql`xp.uri`, owner, sql`xp.creator`, viewer)})
         ${newestFirst(sql`x`)} limit ${limit})
@@ -105,6 +109,7 @@ export const getAudienceAuthorRows = async (
   const actor = boundDid(opts.actorDid)
   const viewer = boundDid(opts.viewerDid)
   const owner = sql`s.did`
+  const space = spaceOf('s')
   const postsOnly =
     feedType === FeedType.POSTS_WITH_MEDIA ||
     feedType === FeedType.POSTS_WITH_VIDEO
@@ -125,13 +130,14 @@ export const getAudienceAuthorRows = async (
       (select ${repostColumns} from space_repost x
         join audience_space s on s.uri = x."spaceUri" and s.active
         where x.creator = ${actor} ${bounds}
-          and ${maySee(owner, sql`x.creator`, viewer)}
+          and ${showsReposts(space)}
+          and ${maySee(space, sql`x.creator`, viewer)}
           and not ${takenDown(sql`x.uri`)}
           and not ${labelledDown(sql`x.uri`, owner, sql`x.creator`, viewer)}
           and exists (
             select 1 from space_post xp
             where xp.uri = x.subject and xp."spaceUri" = x."spaceUri"
-              and ${maySee(owner, sql`xp.creator`, viewer)}
+              and ${maySee(space, sql`xp.creator`, viewer)}
               and not ${takenDown(sql`xp.uri`, sql`s.uri`)}
               and not ${labelledDown(sql`xp.uri`, owner, sql`xp.creator`, viewer)})
         ${newestFirst(sql`x`)} limit ${limit})`
@@ -140,7 +146,7 @@ export const getAudienceAuthorRows = async (
       (select ${postColumns} from space_post p
         join audience_space s on s.uri = p."spaceUri" and s.active
         where p.creator = ${actor} ${bounds} ${which}
-          and ${maySee(owner, sql`p.creator`, viewer)}
+          and ${maySee(space, sql`p.creator`, viewer)}
           and not ${takenDown(sql`p.uri`, sql`s.uri`)}
           and not ${labelledDown(sql`p.uri`, owner, sql`p.creator`, viewer)}
         ${newestFirst(sql`p`)} limit ${limit})

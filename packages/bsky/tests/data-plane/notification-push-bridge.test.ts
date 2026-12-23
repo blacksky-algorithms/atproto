@@ -111,6 +111,7 @@ describe('notification push bridge', () => {
       ),
     ).toBe(true)
     expect(shouldPushForReason(undefined, 'badge-granted')).toBe(false)
+    expect(shouldPushForReason({}, 'close-friend-added')).toBe(true)
   })
 
   it('sends eligible notifications to courier without writing outbox on success', async () => {

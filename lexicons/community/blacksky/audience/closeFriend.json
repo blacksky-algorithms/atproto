@@ -1,0 +1,29 @@
+{
+  "lexicon": 1,
+  "id": "community.blacksky.audience.closeFriend",
+  "defs": {
+    "main": {
+      "type": "record",
+      "description": "An account its author shares close friends posts with. Kept in a space only its author reads. The record key is the subject's DID. It stands only while both follows it names do.",
+      "key": "any",
+      "record": {
+        "type": "object",
+        "required": ["subject", "follow", "followedBy", "createdAt"],
+        "properties": {
+          "subject": { "type": "string", "format": "did" },
+          "follow": {
+            "type": "string",
+            "format": "at-uri",
+            "description": "The author's follow of the subject."
+          },
+          "followedBy": {
+            "type": "string",
+            "format": "at-uri",
+            "description": "The subject's follow of the author."
+          },
+          "createdAt": { "type": "string", "format": "datetime" }
+        }
+      }
+    }
+  }
+}

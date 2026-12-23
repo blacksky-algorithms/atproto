@@ -1,0 +1,60 @@
+{
+  "lexicon": 1,
+  "id": "community.blacksky.audience.getCloseFriends",
+  "defs": {
+    "main": {
+      "type": "query",
+      "description": "List the caller's mutuals that can be their close friends, newest follow first, and which of them are. Requires auth.",
+      "parameters": {
+        "type": "params",
+        "properties": {
+          "q": {
+            "type": "string",
+            "maxLength": 100,
+            "description": "Only accounts whose handle or display name contains this text."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 50
+          },
+          "cursor": { "type": "string" }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": ["mutuals"],
+          "properties": {
+            "cursor": { "type": "string" },
+            "count": {
+              "type": "integer",
+              "description": "How many close friend records the caller has."
+            },
+            "mutuals": {
+              "type": "array",
+              "items": { "type": "ref", "ref": "#mutual" }
+            }
+          }
+        }
+      }
+    },
+    "mutual": {
+      "type": "object",
+      "required": ["actor", "closeFriend"],
+      "properties": {
+        "actor": { "type": "ref", "ref": "app.bsky.actor.defs#profileView" },
+        "closeFriend": {
+          "type": "boolean",
+          "description": "Whether the account is a close friend of the caller now."
+        },
+        "record": {
+          "type": "string",
+          "description": "The caller's close friend record for the account, if there is one."
+        }
+      }
+    }
+  }
+}

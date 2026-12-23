@@ -7,6 +7,7 @@ export type AccessQuestion = {
 export type AccessFacts = {
   registered: boolean
   active: boolean
+  audience: string
   mayAccess: boolean
   wasWriter: boolean
   ownerBlocksMod: boolean
@@ -26,6 +27,9 @@ export type AccessAnswer = {
   /** The repo may now write, which is remembered for when it no longer may. */
   currentWriter: boolean
 }
+
+// The audiences an owner shares a space with. Any other space is theirs alone.
+const SHARED = ['mutuals', 'close-friends']
 
 type AppRule = { onlyAllowed: boolean; allow: string[]; block: string[] }
 
@@ -81,6 +85,10 @@ export const decideAccess = (
       appAllowed,
       currentWriter: false,
     }
+  }
+  // Lists are their owner's alone: nobody else reads them or writes there.
+  if (!SHARED.includes(facts.audience)) {
+    return { read: false, write: false, appAllowed, currentWriter: false }
   }
   if (repo === settings.modDid) {
     return {

@@ -108,9 +108,12 @@ import fetchLabels from './com/atproto/temp/fetchLabels.js'
 import checkCommunityMembership from './community/blacksky/actor/checkMembership.js'
 import detachAudienceQuote from './community/blacksky/audience/detachQuote.js'
 import ensureAudienceSpace from './community/blacksky/audience/ensure.js'
+import getAudienceCloseFriends from './community/blacksky/audience/getCloseFriends.js'
 import getAudienceMutuals from './community/blacksky/audience/getMutuals.js'
 import getAudienceSpace from './community/blacksky/audience/getSpace.js'
+import leaveAudienceCloseFriends from './community/blacksky/audience/leaveCloseFriends.js'
 import listAudienceApps from './community/blacksky/audience/listApps.js'
+import listAudienceCloseFriendsLeft from './community/blacksky/audience/listCloseFriendsLeft.js'
 import listAudienceSpaces from './community/blacksky/audience/listSpaces.js'
 import getActorBadges from './community/blacksky/badge/getBadges.js'
 import grantBadge from './community/blacksky/badge/grantBadge.js'
@@ -286,8 +289,11 @@ export default function (server: Server, ctx: AppContext) {
   projectSpaceRecords(server, ctx)
   detachAudienceQuote(server, ctx)
   ensureAudienceSpace(server, ctx)
+  getAudienceCloseFriends(server, ctx)
   getAudienceMutuals(server, ctx)
   getAudienceSpace(server, ctx)
+  leaveAudienceCloseFriends(server, ctx)
   listAudienceApps(server, ctx)
+  listAudienceCloseFriendsLeft(server, ctx)
   listAudienceSpaces(server, ctx)
 }

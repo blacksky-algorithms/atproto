@@ -4,6 +4,7 @@ export const spaceTableName = 'audience_space'
 export const writerTableName = 'audience_writer'
 export const appRequestTableName = 'audience_app_request'
 export const detachedQuoteTableName = 'detached_quote'
+export const leftTableName = 'audience_left'
 
 export interface AudienceSpace {
   uri: string
@@ -37,9 +38,16 @@ export interface DetachedQuote {
   createdAt: string
 }
 
+export interface AudienceLeft {
+  ownerDid: string
+  did: string
+  createdAt: string
+}
+
 export type PartialDB = {
   [spaceTableName]: AudienceSpace
   [writerTableName]: AudienceWriter
   [appRequestTableName]: AudienceAppRequest
   [detachedQuoteTableName]: DetachedQuote
+  [leftTableName]: AudienceLeft
 }

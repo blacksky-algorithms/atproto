@@ -3059,6 +3059,12 @@ export class Views {
         cid: notificationDeletedRecordCid,
         record: notificationDeletedRecord,
       }
+    } else if (notif.reason === NOTIFICATION_REASON.CLOSE_FRIEND_ADDED) {
+      // The one told cannot read the record that chose them.
+      recordInfo = {
+        cid: notificationDeletedRecordCid,
+        record: notificationDeletedRecord,
+      }
     } else if (uri.collection === app.bsky.feed.post.$type) {
       recordInfo = state.posts?.get(notif.uri as AtUriString)
     } else if (uri.collection === 'community.blacksky.feed.post') {
