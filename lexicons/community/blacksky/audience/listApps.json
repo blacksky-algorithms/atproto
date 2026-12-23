@@ -4,7 +4,7 @@
   "defs": {
     "main": {
       "type": "query",
-      "description": "List the apps that have been let read the caller's audience spaces and still may. Requires auth.",
+      "description": "List the apps that were allowed to read the caller's audience spaces and still are. Requires auth.",
       "parameters": {
         "type": "params",
         "properties": {
@@ -43,7 +43,7 @@
         "grantedAt": {
           "type": "string",
           "format": "datetime",
-          "description": "When the app was let read."
+          "description": "The time from which the app has been allowed to read."
         }
       }
     }

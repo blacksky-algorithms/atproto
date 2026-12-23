@@ -4,13 +4,17 @@
   "defs": {
     "main": {
       "type": "record",
-      "description": "An account its author shares close friends posts with. Kept in a space only its author reads. The record key is the subject's DID. It stands only while both follows it names do.",
+      "description": "A mutual that the author shares close friends posts with. The record is kept in a space that only the author can read. The record key is the subject's DID. The record counts only while both follow records it names exist.",
       "key": "any",
       "record": {
         "type": "object",
         "required": ["subject", "follow", "followedBy", "createdAt"],
         "properties": {
-          "subject": { "type": "string", "format": "did" },
+          "subject": {
+            "type": "string",
+            "format": "did",
+            "description": "The account chosen as a close friend."
+          },
           "follow": {
             "type": "string",
             "format": "at-uri",
