@@ -1,3 +1,5 @@
+import { SHARED_AUDIENCES } from './space.js'
+
 export type AccessQuestion = {
   spaceDid: string
   repo?: string
@@ -27,9 +29,6 @@ export type AccessAnswer = {
   /** The repo may now write, which is remembered for when it no longer may. */
   currentWriter: boolean
 }
-
-// The audiences an owner shares a space with. Any other space is theirs alone.
-const SHARED = ['mutuals', 'close-friends']
 
 type AppRule = { onlyAllowed: boolean; allow: string[]; block: string[] }
 
@@ -87,7 +86,7 @@ export const decideAccess = (
     }
   }
   // Lists are their owner's alone: nobody else reads them or writes there.
-  if (!SHARED.includes(facts.audience)) {
+  if (!SHARED_AUDIENCES.includes(facts.audience)) {
     return { read: false, write: false, appAllowed, currentWriter: false }
   }
   if (repo === settings.modDid) {

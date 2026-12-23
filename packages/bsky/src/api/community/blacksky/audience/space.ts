@@ -2,7 +2,14 @@ import { AtUri, SpaceRef, isValidTid } from '@atproto/syntax'
 
 export const AUDIENCE_SPACE_TYPE = 'community.blacksky.audience'
 
-export const AUDIENCES = ['mutuals', 'close-friends', 'lists'] as const
+export const MUTUALS = 'mutuals'
+export const CLOSE_FRIENDS = 'close-friends'
+export const LISTS = 'lists'
+
+export const AUDIENCES = [MUTUALS, CLOSE_FRIENDS, LISTS] as const
+
+/** The audiences an owner shares a space with. Any other space is theirs alone. */
+export const SHARED_AUDIENCES: readonly string[] = [MUTUALS, CLOSE_FRIENDS]
 
 /**
  * What a space is for: posts for the owner's mutuals or for their close

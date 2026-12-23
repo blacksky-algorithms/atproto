@@ -143,19 +143,21 @@ describe('close friends', () => {
       uri: `${space}/${did[by]}/${collection}/${rkey}`,
       cid: (await cidForCbor({ ...record, rkey })).toString(),
     }
+    const stored = { cid: ref.cid, json: JSON.stringify(record) }
     await network.bsky.db.db
       .insertInto('space_record')
       .values({
         ...ref,
+        ...stored,
         spaceUri: space,
         did: did[by],
         collection,
         rkey,
         rev: TID.nextStr(),
-        json: JSON.stringify(record),
         source: 'did:web:syncer.test',
         indexedAt: new Date().toISOString(),
       })
+      .onConflict((oc) => oc.column('uri').doUpdateSet(stored))
       .execute()
     return ref
   }
@@ -654,6 +656,18 @@ describe('close friends', () => {
       }
     })
 
+    it('keeps nothing about leaving an account that does not exist.', async () => {
+      const nobody = 'did:plc:nobodynobodynobodynobody'
+      const res = await send('hal', LEAVE, { actor: nobody })
+      expect(res).toEqual({ status: 200, body: {} })
+      const kept = await network.bsky.db.db
+        .selectFrom('audience_left')
+        .where('ownerDid', '=', nobody)
+        .selectAll()
+        .execute()
+      expect(kept).toEqual([])
+    })
+
     it('cannot leave their own.', async () => {
       await send('alice', LEAVE, { actor: did.alice })
       expect(await seenOn('alice', p.forFriends)).toEqual(everywhere)
@@ -840,6 +854,28 @@ describe('close friends', () => {
         const { appsJson } = await facts(space, 'bob')
         expect(JSON.parse(appsJson).block, space).toEqual([])
       }
+    })
+
+    it('is dated by the time it names, however that is written.', async () => {
+      const dated = (createdAt: string, block: string[]) => ({
+        block,
+        createdAt,
+      })
+      const blocked = async () =>
+        JSON.parse((await facts(closeFriends, 'bob')).appsJson).block
+      const put = (space: string, createdAt: string, block: string[]) =>
+        putRecord(space, 'alice', APPS, dated(createdAt, block), 'self')
+
+      await put(closeFriends, '2030-01-01T00:00:00Z', [])
+      await put(mutuals, '2030-01-01T00:00:00.500Z', [THEIRS])
+      expect(await blocked()).toEqual([THEIRS])
+
+      await put(closeFriends, '2030-01-01T02:00:00+01:00', [])
+      await put(mutuals, '2030-01-01T01:30:00Z', [THEIRS])
+      expect(await blocked()).toEqual([THEIRS])
+
+      await put(lists, 'never', [])
+      expect(await blocked()).toEqual([THEIRS])
     })
   })
 })

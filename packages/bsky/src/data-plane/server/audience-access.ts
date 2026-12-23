@@ -1,6 +1,11 @@
 import { type RawBuilder, type SqlBool, sql } from 'kysely'
 import { isValidDid } from '@atproto/syntax'
 import { NOTIFICATION_REASON } from '../../api/app/bsky/notification/constants.js'
+import {
+  CLOSE_FRIENDS,
+  LISTS,
+  MUTUALS,
+} from '../../api/community/blacksky/audience/space.js'
 import { app } from '../../lexicons/index.js'
 
 const POST = app.bsky.feed.post.$type
@@ -16,10 +21,6 @@ export const READABLE = [POST, app.bsky.feed.like.$type, REPOST]
  */
 export type DidSql = RawBuilder<unknown>
 export type UriSql = RawBuilder<unknown>
-
-export const MUTUALS = 'mutuals'
-export const CLOSE_FRIENDS = 'close-friends'
-export const LISTS = 'lists'
 
 /** A space as SQL: its owner and which audience of theirs it is for. */
 export type SpaceSql = { owner: DidSql; audience: RawBuilder<unknown> }

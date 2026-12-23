@@ -1,9 +1,11 @@
 import type { ServiceImpl } from '@connectrpc/connect'
 import { type RawBuilder, type Selectable, sql } from 'kysely'
-import type { Service } from '../../../proto/bsky_connect.js'
 import {
   LISTS,
   MUTUALS,
+} from '../../../api/community/blacksky/audience/space.js'
+import type { Service } from '../../../proto/bsky_connect.js'
+import {
   blocks,
   boundDid,
   isCloseFriend,
@@ -47,14 +49,46 @@ const spaceView = (row: Selectable<AudienceSpace>) => ({
 const containsPattern = (text: string) =>
   `%${text.replace(/[\\%_]/g, (char) => `\\${char}`)}%`
 
-// One rule covers every audience an account shares with: the one it dated last.
-// The time a copy was stored does not count, since an old copy can be stored again.
-const appsRuleOf = (owner: RawBuilder<unknown>) => sql<string | null>`(
-  select r.json from audience_space o
+type AppsRule = { uri: string; json: string }
+
+// The rule an account keeps in each of its audience spaces.
+const appsRulesOf = (owner: RawBuilder<unknown>) => sql<AppsRule[] | null>`(
+  select json_agg(json_build_object('uri', r.uri, 'json', r.json))
+  from audience_space o
   join space_record r
     on r.uri = o.uri || '/' || o.did || ${`/${APPS_COLLECTION}/self`}
-  where o.did = ${owner} and o.active is true
-  order by r.json::jsonb ->> 'createdAt' desc nulls last, r.uri desc limit 1)`
+  where o.did = ${owner} and o.active is true)`
+
+const datedAt = (rule: AppsRule): number => {
+  try {
+    const at = Date.parse(JSON.parse(rule.json)?.createdAt)
+    return Number.isNaN(at) ? -Infinity : at
+  } catch {
+    return -Infinity
+  }
+}
+
+/**
+ * One rule covers every audience an account shares with: the one it dated
+ * last. The time a copy was stored does not count, since an old copy can be
+ * stored again.
+ */
+export const newestAppsRule = (rules: AppsRule[] | null): string => {
+  let newest: AppsRule | undefined
+  let newestAt = -Infinity
+  for (const rule of rules ?? []) {
+    const at = datedAt(rule)
+    if (
+      !newest ||
+      at > newestAt ||
+      (at === newestAt && rule.uri > newest.uri)
+    ) {
+      newest = rule
+      newestAt = at
+    }
+  }
+  return newest?.json ?? ''
+}
 
 // The entries of `did` in the lists it keeps now.
 const listed = (did: string) => sql`space_close_friend cf
@@ -202,7 +236,7 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
           select 1 from audience_writer w
           where w."spaceUri" = s.uri and w.did = ${repo})`.as('wasWriter'),
         blocks(sql.ref('s.did'), boundDid(modDid)).as('ownerBlocksMod'),
-        appsRuleOf(sql.ref('s.did')).as('appsJson'),
+        appsRulesOf(sql.ref('s.did')).as('appsRules'),
       ])
       .executeTakeFirst()
     if (!facts) {
@@ -216,7 +250,7 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
       mayAccess: !!facts.mayAccess,
       wasWriter: facts.wasWriter,
       ownerBlocksMod: !!facts.ownerBlocksMod,
-      appsJson: facts.appsJson ?? '',
+      appsJson: newestAppsRule(facts.appsRules),
     }
   },
 
@@ -293,7 +327,7 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
       .select([
         'r.clientId as clientId',
         'r.allowedAt as allowedAt',
-        appsRuleOf(sql.ref('s.did')).as('appsJson'),
+        appsRulesOf(sql.ref('s.did')).as('appsRules'),
       ])
       .orderBy('r.clientId')
       .orderBy('r.spaceUri')
@@ -302,7 +336,7 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
       apps: rows.map((row) => ({
         clientId: row.clientId,
         allowedAt: row.allowedAt ?? '',
-        appsJson: row.appsJson ?? '',
+        appsJson: newestAppsRule(row.appsRules),
       })),
       cursor: ids.length > limit ? clientIds.at(-1) : undefined,
     }
@@ -391,9 +425,20 @@ export default (db: Database): Partial<ServiceImpl<typeof Service>> => ({
     const { did, ownerDid, left } = req
     if (!did || !ownerDid || did === ownerDid) return {}
     if (left) {
+      // Only an account that exists can be left, so the rows have a bound.
       await db.db
         .insertInto('audience_left')
-        .values({ ownerDid, did, createdAt: new Date().toISOString() })
+        .columns(['ownerDid', 'did', 'createdAt'])
+        .expression((eb) =>
+          eb
+            .selectFrom('actor')
+            .where('actor.did', '=', ownerDid)
+            .select([
+              'actor.did as ownerDid',
+              sql<string>`${did}`.as('did'),
+              sql<string>`${new Date().toISOString()}`.as('createdAt'),
+            ]),
+        )
         .onConflict((oc) => oc.doNothing())
         .execute()
     } else {
