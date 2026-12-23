@@ -13,11 +13,11 @@ const THEIRS = 'https://theirs.example/client-metadata.json'
 const BAD = 'https://bad.example/client-metadata.json'
 
 const settings = { modDid: MOD, syncerClientIds: [OURS], blockedApps: [BAD] }
+const SPACE = { spaceDid: OWNER, audience: 'mutuals' }
 
 const facts = (over: Partial<AccessFacts> = {}): AccessFacts => ({
   registered: true,
   active: true,
-  audience: 'mutuals',
   mayAccess: false,
   wasWriter: false,
   ownerBlocksMod: false,
@@ -29,10 +29,15 @@ const apps = (rule: Record<string, unknown>) => JSON.stringify(rule)
 
 const answer = (
   question: { repo?: string; clientId?: string },
-  over?: Partial<AccessFacts>,
+  {
+    audience = 'mutuals',
+    ...over
+  }: Partial<AccessFacts> & {
+    audience?: string
+  } = {},
 ) => {
   const { read, write } = decideAccess(
-    { spaceDid: OWNER, ...question },
+    { ...SPACE, audience, ...question },
     facts(over),
     settings,
   )
@@ -146,8 +151,7 @@ describe('who may read and write', () => {
 
   it('remembers only someone who may write now.', () => {
     const remembered = (over: Partial<AccessFacts>, repo: string = BOB) =>
-      decideAccess({ spaceDid: OWNER, repo }, facts(over), settings)
-        .currentWriter
+      decideAccess({ ...SPACE, repo }, facts(over), settings).currentWriter
     expect(remembered({ mayAccess: true })).toBe(true)
     expect(remembered({ wasWriter: true })).toBe(false)
     expect(remembered({ mayAccess: true, active: false })).toBe(false)
@@ -167,7 +171,7 @@ describe('who may read and write', () => {
     const mutual = { mayAccess: true, wasWriter: true }
     const asked = (over: Partial<AccessFacts>) =>
       decideAccess(
-        { spaceDid: OWNER, repo: MOD, clientId: THEIRS },
+        { ...SPACE, repo: MOD, clientId: THEIRS },
         facts({ ...mutual, ...over }),
         settings,
       )
@@ -185,10 +189,11 @@ describe('who may read and write', () => {
 
   it('does not take a request that names nobody for the moderation account.', () => {
     const unset = { ...settings, modDid: '' }
-    expect(
-      decideAccess({ spaceDid: OWNER, repo: '' }, facts(), unset),
-    ).toMatchObject({ read: false, write: false })
-    expect(decideAccess({ spaceDid: OWNER }, facts(), unset)).toMatchObject({
+    expect(decideAccess({ ...SPACE, repo: '' }, facts(), unset)).toMatchObject({
+      read: false,
+      write: false,
+    })
+    expect(decideAccess(SPACE, facts(), unset)).toMatchObject({
       read: false,
       write: false,
     })
@@ -229,7 +234,7 @@ describe('who may read and write', () => {
 
   it('says whether the app may read, for the record of who asked.', () => {
     const allowed = (clientId?: string) =>
-      decideAccess({ spaceDid: OWNER, repo: BOB, clientId }, facts(), settings)
+      decideAccess({ ...SPACE, repo: BOB, clientId }, facts(), settings)
         .appAllowed
     expect(allowed(THEIRS)).toBe(true)
     expect(allowed(BAD)).toBe(false)

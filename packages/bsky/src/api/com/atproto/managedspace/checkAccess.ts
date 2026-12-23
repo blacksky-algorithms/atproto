@@ -7,7 +7,10 @@ import {
   audienceSyncerClientIds,
 } from '../../../community/blacksky/audience/config.js'
 import { decideAccess } from '../../../community/blacksky/audience/decide.js'
-import { parseAudienceSpace } from '../../../community/blacksky/audience/space.js'
+import {
+  MUTUALS,
+  parseAudienceSpace,
+} from '../../../community/blacksky/audience/space.js'
 import { verifyServiceToken } from '../../../community/blacksky/audience/util.js'
 
 const MAX_CLIENT_ID_LENGTH = 2048
@@ -44,8 +47,12 @@ export default function (server: Server, ctx: AppContext) {
         repo,
         modDid: ctx.cfg.modServiceDid,
       })
+      // A data plane from before other audiences names none and knows the rule of mutuals alone, so its word on any other space is no answer.
+      if (facts.registered && (facts.audience || MUTUALS) !== space.audience) {
+        throw new Error('The data plane does not know what this space is for')
+      }
       const answer = decideAccess(
-        { spaceDid: space.did, repo, clientId },
+        { spaceDid: space.did, audience: space.audience, repo, clientId },
         facts,
         {
           modDid: ctx.cfg.modServiceDid,

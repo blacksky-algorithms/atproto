@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { TID, cidForCbor } from '@atproto/common'
 import { type SeedClient, TestNetwork } from '@atproto/dev-env'
 import type { DidString, HandleString } from '@atproto/syntax'
@@ -518,6 +518,40 @@ describe('close friends', () => {
       expect(await ask(lists, 'alice')).toEqual(all)
       expect(await ask(lists, 'bob')).toEqual(none)
       expect(await ask(mutuals, 'carol')).toEqual(all)
+    })
+
+    it('gives a PDS no answer when the data plane does not say what a space is for.', async () => {
+      const dataplane = network.bsky.ctx.dataplane
+      const known = dataplane.getAudienceAccessFacts.bind(dataplane)
+      using _earlier = vi
+        .spyOn(dataplane, 'getAudienceAccessFacts')
+        .mockImplementation(async (req) =>
+          Object.assign(await known(req), { audience: '' }),
+        )
+      const ask = async (space: string) => {
+        const url = new URL(`/xrpc/${CHECK_ACCESS}`, network.bsky.url)
+        url.searchParams.set('space', space)
+        url.searchParams.set('repo', did.carol)
+        url.searchParams.set('clientId', THEIRS)
+        const res = await fetch(url, {
+          headers: await network.serviceHeaders(
+            did.alice,
+            CHECK_ACCESS,
+            `${network.bsky.serverDid}#blacksky_audience`,
+          ),
+        })
+        return { status: res.status, body: await res.json() }
+      }
+      // Such a data plane knows mutuals alone, so its word stands for them.
+      expect(await ask(mutuals)).toEqual({
+        status: 200,
+        body: { read: true, write: true },
+      })
+      for (const space of [closeFriends, lists]) {
+        const { status, body } = await ask(space)
+        expect(status).toBe(500)
+        expect(body).not.toHaveProperty('read')
+      }
     })
 
     it('gets a key of its own after one was replaced.', async () => {
