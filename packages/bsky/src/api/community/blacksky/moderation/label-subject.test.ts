@@ -9,9 +9,17 @@ const BSKY_POST = 'at://did:plc:alice/app.bsky.feed.post/3kpost'
 const SPACE_POST =
   'at://did:plc:tenant/space/community.blacksky.feed/private/did:plc:alice/app.bsky.feed.post/3kpost'
 
+const AUDIENCE = 'at:space/did:plc:alice/community.blacksky.audience'
+
 describe(assertPeerModLabelSubject, () => {
-  it('refuses permissioned-space subjects', () => {
-    expect(() => assertPeerModLabelSubject(SPACE_POST)).toThrow(
+  it.each([
+    SPACE_POST,
+    `${AUDIENCE}/mutuals/did:plc:alice/app.bsky.feed.post/3kpost`,
+    `${AUDIENCE}/mutuals/did:plc:bob/app.bsky.feed.post/3kreply`,
+    `${AUDIENCE}/close-friends/did:plc:alice/app.bsky.feed.post/3kpost`,
+    `${AUDIENCE}/mutuals`,
+  ])('refuses the permissioned-space subject %s', (subject) => {
+    expect(() => assertPeerModLabelSubject(subject)).toThrow(
       'Permissioned-space records cannot be label subjects',
     )
   })
@@ -56,6 +64,19 @@ describe(assertLabelSubjectExists, () => {
       assertLabelSubjectExists(dp, BSKY_POST),
     ).resolves.toBeUndefined()
     expect(dp.getPostRecords).toHaveBeenCalledWith({ uris: [BSKY_POST] })
+    expect(dp.getCommunityPost).not.toHaveBeenCalled()
+  })
+
+  it('refuses an audience post before asking the dataplane, even one it would find', async () => {
+    const dp = dataplane({ bskyCid: 'bafy', communityPost: { cid: 'bafy' } })
+
+    await expect(
+      assertLabelSubjectExists(
+        dp,
+        `${AUDIENCE}/mutuals/did:plc:alice/app.bsky.feed.post/3kpost`,
+      ),
+    ).rejects.toThrow('Permissioned-space records cannot be label subjects')
+    expect(dp.getPostRecords).not.toHaveBeenCalled()
     expect(dp.getCommunityPost).not.toHaveBeenCalled()
   })
 

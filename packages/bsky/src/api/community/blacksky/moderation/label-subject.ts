@@ -1,4 +1,4 @@
-import { AtUri } from '@atproto/syntax'
+import { AtUri, SPACE_URI_PREFIX } from '@atproto/syntax'
 import { InvalidRequestError } from '@atproto/xrpc-server'
 import { isSpaceRecordUri } from '../space-uri.js'
 
@@ -13,7 +13,7 @@ type SubjectDataplane = {
 }
 
 export function assertPeerModLabelSubject(subjectUri: string): void {
-  if (isSpaceRecordUri(subjectUri)) {
+  if (subjectUri.startsWith(SPACE_URI_PREFIX) || isSpaceRecordUri(subjectUri)) {
     throw new InvalidRequestError(
       'Permissioned-space records cannot be label subjects',
       'InvalidSubject',
